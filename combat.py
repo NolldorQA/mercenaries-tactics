@@ -1,0 +1,83 @@
+# -*- coding: utf-8 -*-
+"""Разрешение атаки: шанс попадания, модификаторы, урон.
+
+Всё считается одной функцией — легко читать и легко менять баланс.
+"""
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+
+import config as C
+from hexmap import distance
+from units import Unit
+
+
+def modifiers(att: Unit, dfn: Unit, battle) -> list[tuple[str, int]]:
+    """Список (название, вклад в шанс попадания) — показывается в панели."""
+    mods: list[tuple[str, int]] = [("Атака " + att.type.name, att.type.hit)]
+
+    atk_terrain = battle.map.at(att.pos)
+    if atk_terrain.atk_bonus:
+        mods.append((atk_terrain.name + " (позиция)", atk_terrain.atk_bonus))
+
+    mods.append(("Защита цели", -dfn.type.defense))
+    def_terrain = battle.map.at(dfn.pos)
+    if def_terrain.def_bonus:
+        mods.append((def_terrain.name + " (укрытие)", -def_terrain.def_bonus))
+    if dfn.defending:
+        mods.append(("Стойка", -dfn.type.defend_bonus))
+
+    if att.ranged:
+        if any(e.alive and e.side != att.side and distance(e.pos, att.pos) == 1
+               for e in battle.units):
+            mods.append(("Враг вплотную", -C.RANGED_MELEE_PENALTY))
+    else:
+        helpers = sum(1 for u in battle.units
+                      if u.alive and u.side == att.side and u is not att
+                      and distance(u.pos, dfn.pos) == 1)
+        if helpers:
+            mods.append(("Окружение", min(C.FLANK_MAX, helpers * C.FLANK_BONUS)))
+    return mods
+
+
+def hit_chance(att: Unit, dfn: Unit, battle) -> int:
+    total = sum(v for _, v in modifiers(att, dfn, battle))
+    return max(C.HIT_MIN, min(C.HIT_MAX, total))
+
+
+def in_range(att: Unit, dfn: Unit) -> bool:
+    return distance(att.pos, dfn.pos) <= att.type.rng
+
+
+def avg_damage(att: Unit) -> float:
+    lo, hi = att.type.dmg
+    return (lo + hi) / 2
+
+
+@dataclass
+class AttackResult:
+    chance: int
+    roll: int
+    hit: bool
+    crit: bool
+    damage: int
+    killed: bool
+
+
+def resolve(att: Unit, dfn: Unit, battle, rng: random.Random) -> AttackResult:
+    chance = hit_chance(att, dfn, battle)
+    roll = rng.randint(1, 100)
+    hit = roll <= chance
+    crit = hit and roll <= C.CRIT_ROLL
+    dmg = 0
+    killed = False
+    if hit:
+        lo, hi = att.type.dmg
+        dmg = rng.randint(lo, hi)
+        if crit:
+            dmg = int(round(dmg * C.CRIT_MULT))
+        killed = dfn.take_damage(dmg)
+        if killed:
+            att.kills += 1
+    return AttackResult(chance, roll, hit, crit, dmg, killed)

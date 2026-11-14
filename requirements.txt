@@ -1,0 +1,3 @@
+pygame>=2.5
+# опционально, только для tools/demo_gif.py:
+# pillow>=10
