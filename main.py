@@ -15,7 +15,9 @@ import sys
 
 
 def parse_args(argv=None):
+    from config import VERSION
     p = argparse.ArgumentParser(description="Тактический прототип в духе Battle Brothers")
+    p.add_argument("--version", action="version", version=f"Наёмники {VERSION}")
     p.add_argument("--seed", type=int, default=None, help="сид генерации боя")
     p.add_argument("--auto", action="store_true", help="ИИ ведёт обе стороны (демо)")
     p.add_argument("--speed", type=float, default=1.0, help="множитель скорости анимаций")

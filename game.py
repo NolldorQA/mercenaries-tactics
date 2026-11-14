@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Состояние боя: ходы, действия, анимации, журнал, условия победы.
+"""Состояние боя: ходы, действия, Зоны Контроля, анимации, журнал, условия победы.
 
 Модель отделена от отрисовки и от ввода — можно гонять бой без окна
 (см. selftest.py) или отдать обе стороны ИИ (демо-режим).
@@ -7,12 +7,12 @@
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import ai
 import combat
 import config as C
-from hexmap import HexMap, center, distance
+from hexmap import HexMap, center, distance, neighbors
 import units as U
 from units import Unit, make_side
 
@@ -29,6 +29,12 @@ class MoveAnim:
     def update(self, dt: float, battle) -> bool:
         self.t += dt / self.step
         while self.t >= 1.0 and self.idx < len(self.path):
+            prev_hex = self.path[self.idx - 1]
+            # Проверяем выход из зоны контроля врагов перед шагом
+            if battle.trigger_zoc_opportunity(self.unit, prev_hex):
+                self.unit.pos = prev_hex
+                self.unit.offset = (0.0, 0.0)
+                return True
             self.unit.pos = self.path[self.idx]
             self.idx += 1
             self.t -= 1.0
@@ -60,7 +66,6 @@ class AttackAnim:
             self.applied = True
             battle.apply_attack(self.att, self.dfn)
         if not self.projectile:
-            # замах-выпад в сторону цели и возврат
             ax, ay = center(self.att.pos)
             bx, by = center(self.dfn.pos)
             dx, dy = bx - ax, by - ay
@@ -109,6 +114,7 @@ class Battle:
         self.result: str | None = None  # win | lose
         self.selected: Unit | None = None
         self.log: list[tuple[str, tuple]] = []
+        self.log_seq = 0
         self.effects: list[Effect] = []
         self.corpses: list[tuple] = []
         self.anim = None
@@ -149,14 +155,81 @@ class Battle:
     def reachable_for(self, unit: Unit) -> dict:
         if not unit.can_move:
             return {unit.pos: 0}
-        return self.map.reachable(unit.pos, unit.type.move,
-                                  self.pass_blocked(unit), self.end_blocked(unit))
+        return self.map.reachable(
+            unit.pos, unit.type.move,
+            self.pass_blocked(unit), self.end_blocked(unit),
+            self.enemy_zoc_hexes(unit.side),
+        )
 
     def targets_for(self, unit: Unit) -> list[Unit]:
         if not unit.can_act:
             return []
         return [e for e in self.units
                 if e.alive and e.side != unit.side and combat.in_range(unit, e)]
+
+    # --- зоны контроля (ZoC) ------------------------------------------------
+    def zoc_holders_at(self, h, for_side: str) -> list[Unit]:
+        """Враги ближнего боя, контролирующие гекс h."""
+        return [u for u in self.units
+                if u.alive and u.side != for_side and not u.ranged
+                and distance(u.pos, h) == 1]
+
+    def enemy_zoc_hexes(self, for_side: str) -> set:
+        """Все гексы, находящиеся под зоной контроля врагов."""
+        hexes = set()
+        for u in self.units:
+            if u.alive and u.side != for_side and not u.ranged:
+                hexes.update(neighbors(u.pos))
+        return hexes
+
+    def trigger_zoc_opportunity(self, mover: Unit, from_hex) -> bool:
+        """Свободные удары при выходе из from_hex. Возвращает True, если движение прервано."""
+        if not mover.alive:
+            return True
+        holders = self.zoc_holders_at(from_hex, mover.side)
+        if not holders:
+            return False
+        stopped = False
+        for att in holders:
+            if not att.alive or not mover.alive:
+                continue
+            res = combat.resolve_zoc(att, mover, self, self.rng)
+            if not res.hit:
+                self.emit("miss")
+                self.pop_text(from_hex, "ушёл из ZoC", (190, 190, 180), 16)
+                self.add_log(f"{att.name} пытается перехватить {mover.name}: промах ({res.chance}%).", C.C_MUTED)
+                continue
+            stopped = True
+            self.emit("crit" if res.crit else "hit")
+            color = C.C_GOLD if res.crit else (240, 210, 190)
+            self.pop_text(from_hex, f"ПЕРЕХВАТ -{res.damage}", color, 22)
+            self.shake = 0.22 if res.crit else 0.12
+            side_color = C.C_PLAYER if att.side == "player" else C.C_ENEMY
+            self.add_log(
+                f"Перехват! {att.name} бьёт отходящего {mover.name}: {res.damage} урона"
+                f"{' — КРИТ!' if res.crit else ''} ({res.chance}%).", side_color
+            )
+            if att.side == "player":
+                self.stats["dealt"] += res.damage
+            else:
+                self.stats["taken"] += res.damage
+            if res.killed:
+                self.emit("death")
+                self.corpses.append((from_hex, mover.side, mover.name))
+                self.pop_text(from_hex, "погиб", (210, 90, 80), 20)
+                if mover.side == "enemy":
+                    self.stats["kills"] += 1
+                    self.add_log(f"{mover.name} ({mover.type.name}) убит при отступлении.", C.C_GOLD)
+                else:
+                    self.stats["losses"] += 1
+                    self.add_log(f"{mover.name} ({mover.type.name}) погиб при отступлении.", C.C_HP_BAD)
+                if self.selected is mover:
+                    self.selected = None
+                self.check_end()
+                break
+        if stopped:
+            self._maybe_auto_end()
+        return stopped
 
     @property
     def busy(self) -> bool:
@@ -173,6 +246,7 @@ class Battle:
 
     def add_log(self, text: str, color: tuple = C.C_TEXT):
         self.log.append((text, color))
+        self.log_seq += 1
         if len(self.log) > 120:
             del self.log[:-120]
 
@@ -363,10 +437,11 @@ class Battle:
                 self.do_move(unit, arg)
         elif kind == "attack":
             unit = self._current_actor()
-            if unit and arg.alive:
+            if unit and arg.alive and combat.in_range(unit, arg):
                 self.do_attack(unit, arg)
             elif unit:
-                self.do_defend(unit)
+                # Если движение прервал перехват ZoC и до цели не дошли — пересчитываем действие с места
+                self.script = ai.plan(unit, self) + [("pause", C.AI_PAUSE)]
         elif kind == "defend":
             unit = self._current_actor()
             if unit:
@@ -401,7 +476,10 @@ class Battle:
         if sel.can_move:
             reach = self.reachable_for(sel)
             if h in reach and h != sel.pos:
-                path = self.map.path(sel.pos, h, sel.type.move, self.pass_blocked(sel))
+                path = self.map.path(
+                    sel.pos, h, sel.type.move,
+                    self.pass_blocked(sel), self.enemy_zoc_hexes(sel.side)
+                )
                 if path and self.unit_at(path[-1]) is None:
                     self.do_move(sel, path)
             elif h != sel.pos:

@@ -12,7 +12,7 @@ import pygame
 
 import combat
 import config as C
-from hexmap import TERRAINS, center, corners, distance
+from hexmap import TERRAINS, center, corners, distance, neighbors
 from units import Unit
 
 
@@ -122,18 +122,28 @@ class Renderer:
                 pygame.draw.polygon(self.fx, (*C.C_ATTACK, 52), pts)
                 pygame.draw.polygon(self.fx, (*C.C_ATTACK, 150), pts, 2)
 
-        # превью пути
+        # превью пути с индикатором перехвата (ZoC)
         if battle.player_turn and sel and sel.can_move and hover_hex in reach and not battle.busy:
-            path = battle.map.path(sel.pos, hover_hex, sel.type.move, battle.pass_blocked(sel))
+            path = battle.map.path(
+                sel.pos, hover_hex, sel.type.move,
+                battle.pass_blocked(sel), battle.enemy_zoc_hexes(sel.side)
+            )
             if len(path) > 1:
-                for h in path[1:]:
+                for i, h in enumerate(path[1:], start=1):
                     cx, cy = center(h)
-                    pygame.draw.circle(self.fx, (*C.C_PATH, 190), (int(cx), int(cy)), 4)
+                    risky = bool(battle.zoc_holders_at(path[i - 1], sel.side))
+                    dot_col = (*C.C_ATTACK, 230) if risky else (*C.C_PATH, 190)
+                    pygame.draw.circle(self.fx, dot_col, (int(cx), int(cy)), 6 if risky else 4)
                 cx, cy = center(hover_hex)
                 cost = reach[hover_hex]
                 self.text(f"{cost}/{sel.type.move}", cx, cy + 18, 16, C.C_PATH, True, "center", self.fx)
 
         if hover_hex is not None:
+            hovered_u = battle.unit_at(hover_hex)
+            if hovered_u and hovered_u.side == "enemy" and not hovered_u.ranged:
+                for nh in neighbors(hovered_u.pos):
+                    if battle.map.passable(nh):
+                        pygame.draw.polygon(self.fx, (*C.C_ATTACK, 40), corners(nh, 0.92))
             pygame.draw.polygon(self.fx, (255, 255, 255, 120), corners(hover_hex, 0.985), 2)
 
         # трупы
@@ -262,7 +272,7 @@ class Renderer:
         pygame.draw.rect(self.canvas, C.C_HEADER, (0, 0, C.WINDOW_W, C.HEADER_H))
         pygame.draw.line(self.canvas, C.C_PANEL_EDGE, (0, C.HEADER_H), (C.WINDOW_W, C.HEADER_H), 2)
         self.text("НАЁМНИКИ", 16, 14, 30, C.C_GOLD, True)
-        self.text("тактический прототип", 168, 24, 18, C.C_MUTED)
+        self.text(f"v{C.VERSION} · тактический прототип", 168, 24, 18, C.C_MUTED)
 
         phase_txt = {"player": "ход братьев", "enemy": "ход бандитов", "over": "бой окончен"}[battle.phase]
         phase_col = {"player": C.C_PLAYER, "enemy": C.C_ENEMY, "over": C.C_MUTED}[battle.phase]
@@ -388,7 +398,7 @@ class Renderer:
                 y += 19
             y += 4
         hints = ["Наведи на врага — увидишь шанс попадания.",
-                 "Окружай: каждый союзник рядом с целью даёт +10%.",
+                 "Выход из зоны контроля (ZoC) врага провоцирует перехват.",
                  "Лес и холм укрывают, топь подставляет."]
         for hnt in hints:
             for line in self.wrap(hnt, 16, w):
@@ -423,7 +433,7 @@ class Renderer:
         self.text("ЖУРНАЛ БОЯ", x, y, 16, C.C_MUTED, True)
         y += 20
         bottom = C.WINDOW_H - 12
-        key = (len(battle.log), battle.log[-1][0] if battle.log else "", w, y)
+        key = (battle.log_seq, w, y)
         if key != self._log_cache_key:
             lines = []
             for txt, col in battle.log[-14:]:
@@ -467,7 +477,7 @@ class Renderer:
         veil = pygame.Surface((C.WINDOW_W, C.WINDOW_H), pygame.SRCALPHA)
         veil.fill((10, 9, 8, 210))
         self.canvas.blit(veil, (0, 0))
-        box = pygame.Rect(0, 0, 720, 520)
+        box = pygame.Rect(0, 0, 720, 540)
         box.center = (C.WINDOW_W // 2, C.WINDOW_H // 2)
         pygame.draw.rect(self.canvas, C.C_PANEL, box, border_radius=10)
         pygame.draw.rect(self.canvas, C.C_PANEL_EDGE, box, 2, border_radius=10)
@@ -479,18 +489,18 @@ class Renderer:
             "",
             "Атака: шанс = атака − защита цели − укрытие − стойка + окружение.",
             "Окружение: +10% за каждого союзника рядом с целью (кроме первого), максимум +20%.",
+            "Зона контроля (ZoC): выход из соседнего с врагом гекса даёт ему свободный удар (+10%).",
+            "При попадании перехвата движение прерывается. Стрелки ZoC не держат.",
             "Лучник бьёт на 3 гекса, но враг вплотную сбивает прицел (−25%).",
             "Бросок 1–5 — крит (урон ×1.5). Шанс всегда в пределах 10–95%.",
             "",
             "Местность: лес +15 защиты, холм +10 защиты и +5 атаки, топь −10 защиты.",
             "Лес, холм и топь стоят 2 очка движения, луг — 1. Скалы непроходимы.",
-            "Смерть окончательная: павшие не возвращаются до конца боя.",
-            "",
             "Победа — перебить банду. Поражение — потерять всех братьев.",
         ]
-        y = box.y + 76
+        y = box.y + 72
         for ln in lines:
             if ln:
-                self.text(ln, box.x + 36, y, 20, C.C_TEXT)
-            y += 26
-        self.text("H — закрыть", box.centerx, box.bottom - 30, 20, C.C_GOLD, True, "center")
+                self.text(ln, box.x + 36, y, 19, C.C_TEXT)
+            y += 25
+        self.text("H — закрыть", box.centerx, box.bottom - 28, 20, C.C_GOLD, True, "center")

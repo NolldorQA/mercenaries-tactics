@@ -167,24 +167,28 @@ class HexMap:
                 self.terrain[h] = "rock"
 
     # --- движение -----------------------------------------------------------
-    def movement_field(self, start: Hex, points: int, pass_blocked: set[Hex]):
-        """Дейкстра по стоимости местности.
+    def movement_field(self, start: Hex, points: int, pass_blocked: set[Hex],
+                       zoc_hexes: set[Hex] | None = None):
+        """Дейкстра по стоимости местности и штрафа за выход из ZoC.
 
         pass_blocked — гексы, сквозь которые нельзя проходить (враги).
+        zoc_hexes — гексы под вражеской зоной контроля; выход из них стоит дороже.
         Возвращает (стоимость, предки). Союзников проходить можно, но вставать на них нельзя
         (это проверяется отдельно через end_blocked).
         """
         cost = {start: 0}
         prev: dict[Hex, Hex] = {}
         pq = [(0, start)]
+        zoc = zoc_hexes or set()
         while pq:
             d, h = heapq.heappop(pq)
             if d > cost.get(h, 1 << 30):
                 continue
+            exit_penalty = C.ZOC_EXTRA_MOVE_COST if h in zoc else 0
             for n in neighbors(h):
                 if not self.passable(n) or n in pass_blocked:
                     continue
-                nd = d + self.at(n).move_cost
+                nd = d + self.at(n).move_cost + exit_penalty
                 if nd <= points and nd < cost.get(n, 1 << 30):
                     cost[n] = nd
                     prev[n] = h
@@ -192,12 +196,13 @@ class HexMap:
         return cost, prev
 
     def reachable(self, start: Hex, points: int, pass_blocked: set[Hex],
-                  end_blocked: set[Hex]) -> dict[Hex, int]:
-        cost, _ = self.movement_field(start, points, pass_blocked)
+                  end_blocked: set[Hex], zoc_hexes: set[Hex] | None = None) -> dict[Hex, int]:
+        cost, _ = self.movement_field(start, points, pass_blocked, zoc_hexes)
         return {h: d for h, d in cost.items() if h == start or h not in end_blocked}
 
-    def path(self, start: Hex, goal: Hex, points: int, pass_blocked: set[Hex]) -> list[Hex]:
-        cost, prev = self.movement_field(start, points, pass_blocked)
+    def path(self, start: Hex, goal: Hex, points: int, pass_blocked: set[Hex],
+             zoc_hexes: set[Hex] | None = None) -> list[Hex]:
+        cost, prev = self.movement_field(start, points, pass_blocked, zoc_hexes)
         if goal not in cost:
             return []
         chain = [goal]

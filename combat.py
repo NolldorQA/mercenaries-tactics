@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Разрешение атаки: шанс попадания, модификаторы, урон.
+"""Разрешение атаки: шанс попадания, модификаторы, урон, перехват ZoC.
 
-Всё считается одной функцией — легко читать и легко менять баланс.
+Всё считается в одном модуле — легко читать и легко менять баланс.
 """
 from __future__ import annotations
 
@@ -13,9 +13,12 @@ from hexmap import distance
 from units import Unit
 
 
-def modifiers(att: Unit, dfn: Unit, battle) -> list[tuple[str, int]]:
+def modifiers(att: Unit, dfn: Unit, battle, zoc_bonus: int = 0) -> list[tuple[str, int]]:
     """Список (название, вклад в шанс попадания) — показывается в панели."""
     mods: list[tuple[str, int]] = [("Атака " + att.type.name, att.type.hit)]
+
+    if zoc_bonus:
+        mods.append(("Перехват (ZoC)", zoc_bonus))
 
     atk_terrain = battle.map.at(att.pos)
     if atk_terrain.atk_bonus:
@@ -41,8 +44,8 @@ def modifiers(att: Unit, dfn: Unit, battle) -> list[tuple[str, int]]:
     return mods
 
 
-def hit_chance(att: Unit, dfn: Unit, battle) -> int:
-    total = sum(v for _, v in modifiers(att, dfn, battle))
+def hit_chance(att: Unit, dfn: Unit, battle, zoc_bonus: int = 0) -> int:
+    total = sum(v for _, v in modifiers(att, dfn, battle, zoc_bonus=zoc_bonus))
     return max(C.HIT_MIN, min(C.HIT_MAX, total))
 
 
@@ -65,8 +68,8 @@ class AttackResult:
     killed: bool
 
 
-def resolve(att: Unit, dfn: Unit, battle, rng: random.Random) -> AttackResult:
-    chance = hit_chance(att, dfn, battle)
+def _roll_attack(att: Unit, dfn: Unit, battle, rng: random.Random, zoc_bonus: int = 0) -> AttackResult:
+    chance = hit_chance(att, dfn, battle, zoc_bonus=zoc_bonus)
     roll = rng.randint(1, 100)
     hit = roll <= chance
     crit = hit and roll <= C.CRIT_ROLL
@@ -81,3 +84,12 @@ def resolve(att: Unit, dfn: Unit, battle, rng: random.Random) -> AttackResult:
         if killed:
             att.kills += 1
     return AttackResult(chance, roll, hit, crit, dmg, killed)
+
+
+def resolve(att: Unit, dfn: Unit, battle, rng: random.Random) -> AttackResult:
+    return _roll_attack(att, dfn, battle, rng, zoc_bonus=0)
+
+
+def resolve_zoc(att: Unit, dfn: Unit, battle, rng: random.Random) -> AttackResult:
+    """Свободный удар при попытке выйти из зоны контроля."""
+    return _roll_attack(att, dfn, battle, rng, zoc_bonus=C.ZOC_HIT_BONUS)

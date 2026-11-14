@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Проверки без окна: математика гексов, правила боя и авто-бои ИИ против ИИ.
+"""Проверки без окна: математика гексов, правила боя, ZoC и авто-бои ИИ против ИИ.
 
     python selftest.py          # 200 авто-боёв + юнит-проверки
     python selftest.py --n 500  # больше боёв для баланса
@@ -25,7 +25,6 @@ def check(name, cond):
 
 def test_hexmath():
     print("Гексы:")
-    rng = random.Random(1)
     hexes = [(c, r) for r in range(C.MAP_ROWS) for c in range(C.MAP_COLS)]
     check("у внутренних гексов 6 соседей",
           all(len(neighbors(h)) == 6 for h in hexes if 0 < h[0] < C.MAP_COLS - 1 and 0 < h[1] < C.MAP_ROWS - 1))
@@ -41,7 +40,6 @@ def test_map():
     for seed in range(25):
         m = HexMap.generate(random.Random(seed))
         assert all(m.passable((c, r)) for r in range(C.MAP_ROWS) for c in (0, 1, C.MAP_COLS - 2, C.MAP_COLS - 1))
-        # вся проходимая зона связна
         start = next(h for h in sorted(m.terrain) if m.passable(h))
         seen, stack = {start}, [start]
         while stack:
@@ -59,7 +57,7 @@ def test_map():
     check("нельзя встать на занятой гекс", all(b.unit_at(h) is None or h == u.pos for h in reach))
     check("стоимость пути <= очкам движения", all(c <= u.type.move for c in reach.values()))
     far = max(reach, key=lambda h: distance(u.pos, h))
-    path = b.map.path(u.pos, far, u.type.move, b.pass_blocked(u))
+    path = b.map.path(u.pos, far, u.type.move, b.pass_blocked(u), b.enemy_zoc_hexes(u.side))
     check("путь непрерывен", all(distance(path[i], path[i + 1]) == 1 for i in range(len(path) - 1)))
 
 
@@ -69,7 +67,6 @@ def test_rules():
     att = b.alive("player")[0]
     dfn = b.alive("enemy")[0]
     dfn.pos = neighbors(att.pos)[0]
-    att.pos = att.pos
     ch = combat.hit_chance(att, dfn, b)
     check("шанс в пределах 10..95", C.HIT_MIN <= ch <= C.HIT_MAX)
 
@@ -90,7 +87,19 @@ def test_rules():
     check("лучник достаёт на 3 гекса", combat.in_range(archer, far_target))
     check("мечник не достаёт на 3 гекса", not combat.in_range(att, far_target))
 
-    # детерминизм: одинаковый сид -> одинаковый исход
+    # Проверка Зон Контроля (ZoC)
+    b_zoc = Battle(seed=5)
+    p_melee = b_zoc.alive("player")[0]
+    p_archer = next(u for u in b_zoc.alive("player") if u.ranged)
+    e_melee = b_zoc.alive("enemy")[0]
+    e_archer = next(u for u in b_zoc.alive("enemy") if u.ranged)
+    p_melee.pos = (5, 5)
+    e_melee.pos = (6, 5)
+    p_archer.pos = (2, 2)
+    e_archer.pos = (3, 2)
+    check("мечник создаёт ZoC вокруг себя", e_melee in b_zoc.zoc_holders_at(p_melee.pos, "player"))
+    check("стрелок не создаёт ZoC", len(b_zoc.zoc_holders_at(p_archer.pos, "player")) == 0)
+
     def run(seed):
         bb = Battle(seed=seed, auto_player=True, speed=500)
         steps = 0
