@@ -298,6 +298,31 @@ def test_sprites():
     check("у спрайта recruit есть все 4 анимации",
           all(k in recruit_set.animations for k in ("idle", "attack", "run", "death")))
 
+    vet_meta_path = os.path.join(assets_dir, "veteran.json")
+    vet_sheet_path = os.path.join(assets_dir, "veteran.png")
+    check("файлы атласа assets/veteran.json и assets/veteran.png существуют",
+          os.path.isfile(vet_meta_path) and os.path.isfile(vet_sheet_path))
+
+    with open(vet_meta_path, "r", encoding="utf-8") as f:
+        vet_meta = json.load(f)
+    vet_anims = vet_meta.get("animations", {})
+    check("в метаданных veteran есть idle (4), attack (6), run (5), death (6)",
+          len(vet_anims.get("idle", {}).get("frames", [])) == 4
+          and len(vet_anims.get("attack", {}).get("frames", [])) == 6
+          and len(vet_anims.get("run", {}).get("frames", [])) == 5
+          and len(vet_anims.get("death", {}).get("frames", [])) == 6)
+
+    veteran_set = bank.get("veteran")
+    check("атлас ветерана (veteran) загружается через SpriteBank", veteran_set is not None)
+    check("у спрайта veteran есть все 4 анимации",
+          all(k in veteran_set.animations for k in ("idle", "attack", "run", "death")))
+
+    veteran_unit = next((u for u in b.alive("player") if u.type.key == "veteran"), None)
+    check("ветеран отряда использует спрайт veteran",
+          veteran_unit is not None and veteran_unit.type.sprite == "veteran")
+    v_anim, _, _ = veteran_set.select_frame(veteran_unit, b, 0.2)
+    check("у ветерана в покое выбирается анимация idle", v_anim == "idle")
+
     shield = next((u for u in b.alive("player") if u.type.key == "shield"), None)
     enemy = b.alive("enemy")[0]
     recruit_unit = next((u for u in b.alive("player") if u.type.key == "recruit"), None)

@@ -11,7 +11,7 @@ HEADER_H = 56
 PANEL_W = 330
 FIELD_W = WINDOW_W - PANEL_W          # область боя слева
 FPS = 60
-VERSION = "0.3.4"
+VERSION = "0.3.6"
 TITLE = f"Наёмники v{VERSION} — тактический прототип"
 
 # --- гексовая сетка (pointy-top, раскладка odd-r) ---------------------------
