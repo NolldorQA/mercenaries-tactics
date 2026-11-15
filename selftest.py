@@ -279,8 +279,30 @@ def test_sprites():
     check("у спрайта есть все 4 анимации", all(k in tank.animations for k in ("idle", "attack", "run", "death")))
 
     b = Battle(seed=4)
+    rec_meta_path = os.path.join(assets_dir, "recruit.json")
+    rec_sheet_path = os.path.join(assets_dir, "recruit.png")
+    check("файлы атласа assets/recruit.json и assets/recruit.png существуют",
+          os.path.isfile(rec_meta_path) and os.path.isfile(rec_sheet_path))
+
+    with open(rec_meta_path, "r", encoding="utf-8") as f:
+        rec_meta = json.load(f)
+    rec_anims = rec_meta.get("animations", {})
+    check("в метаданных recruit есть idle (4), attack (5), run (5), death (6)",
+          len(rec_anims.get("idle", {}).get("frames", [])) == 4
+          and len(rec_anims.get("attack", {}).get("frames", [])) == 5
+          and len(rec_anims.get("run", {}).get("frames", [])) == 5
+          and len(rec_anims.get("death", {}).get("frames", [])) == 6)
+
+    recruit_set = bank.get("recruit")
+    check("атлас новобранца (recruit) загружается через SpriteBank", recruit_set is not None)
+    check("у спрайта recruit есть все 4 анимации",
+          all(k in recruit_set.animations for k in ("idle", "attack", "run", "death")))
+
     shield = next((u for u in b.alive("player") if u.type.key == "shield"), None)
     enemy = b.alive("enemy")[0]
+    recruit_unit = next((u for u in b.alive("player") if u.type.key == "recruit"), None)
+    check("новобранцы отряда используют спрайт recruit",
+          recruit_unit is not None and recruit_unit.type.sprite == "recruit")
     check("щитоносец отряда использует спрайт tank и смотрит вправо", shield is not None and shield.facing == 1)
     check("враги на старте смотрят влево", enemy.facing == -1)
 
