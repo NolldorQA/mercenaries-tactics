@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Состояние боя: ходы, действия, Зоны Контроля, анимации, журнал, условия победы.
+"""Состояние боя: ходы, действия, Зоны Контроля, боевой дух, анимации, журнал.
 
 Модель отделена от отрисовки и от ввода — можно гонять бой без окна
 (см. selftest.py) или отдать обе стороны ИИ (демо-режим).
@@ -13,6 +13,7 @@ import ai
 import combat
 import config as C
 from hexmap import HexMap, center, distance, neighbors
+import morale
 import units as U
 from units import Unit, make_side
 
@@ -30,7 +31,6 @@ class MoveAnim:
         self.t += dt / self.step
         while self.t >= 1.0 and self.idx < len(self.path):
             prev_hex = self.path[self.idx - 1]
-            # Проверяем выход из зоны контроля врагов перед шагом
             if battle.trigger_zoc_opportunity(self.unit, prev_hex):
                 self.unit.pos = prev_hex
                 self.unit.offset = (0.0, 0.0)
@@ -162,23 +162,23 @@ class Battle:
         )
 
     def targets_for(self, unit: Unit) -> list[Unit]:
-        if not unit.can_act:
+        if not unit.can_act or unit.fleeing:
             return []
         return [e for e in self.units
                 if e.alive and e.side != unit.side and combat.in_range(unit, e)]
 
     # --- зоны контроля (ZoC) ------------------------------------------------
     def zoc_holders_at(self, h, for_side: str) -> list[Unit]:
-        """Враги ближнего боя, контролирующие гекс h."""
+        """Враги ближнего боя (не в панике), контролирующие гекс h."""
         return [u for u in self.units
-                if u.alive and u.side != for_side and not u.ranged
+                if u.alive and u.side != for_side and not u.ranged and not u.fleeing
                 and distance(u.pos, h) == 1]
 
     def enemy_zoc_hexes(self, for_side: str) -> set:
         """Все гексы, находящиеся под зоной контроля врагов."""
         hexes = set()
         for u in self.units:
-            if u.alive and u.side != for_side and not u.ranged:
+            if u.alive and u.side != for_side and not u.ranged and not u.fleeing:
                 hexes.update(neighbors(u.pos))
         return hexes
 
@@ -225,8 +225,13 @@ class Battle:
                     self.add_log(f"{mover.name} ({mover.type.name}) погиб при отступлении.", C.C_HP_BAD)
                 if self.selected is mover:
                     self.selected = None
+                morale.on_ally_killed(self, mover)
+                morale.on_enemy_killed(self, att)
                 self.check_end()
                 break
+            else:
+                morale.on_heavy_wound(self, mover, res.damage)
+                self.check_end()
         if stopped:
             self._maybe_auto_end()
         return stopped
@@ -257,13 +262,17 @@ class Battle:
     # --- действия -----------------------------------------------------------
     def select(self, unit: Unit | None):
         if unit is not None and unit.side == "player" and unit.alive:
+            if unit.fleeing:
+                self.pop_text(unit.pos, "в панике!", C.C_HP_BAD, 18)
+                return
             self.selected = unit
             self.emit("click")
 
     def select_next_ready(self):
-        ready = [u for u in self.alive("player") if not u.acted]
+        ready = [u for u in self.alive("player") if not u.acted and not u.fleeing]
         if not ready:
-            self.selected = next(iter(self.alive("player")), None)
+            controllable = [u for u in self.alive("player") if not u.fleeing]
+            self.selected = controllable[0] if controllable else None
             return
         cur = self.selected
         if cur in ready:
@@ -281,7 +290,7 @@ class Battle:
         self.emit("step")
 
     def do_attack(self, att: Unit, dfn: Unit):
-        if not att.can_act or not dfn.alive or not combat.in_range(att, dfn):
+        if not att.can_act or att.fleeing or not dfn.alive or not combat.in_range(att, dfn):
             return
         att.acted = True
         att.moved = True
@@ -291,7 +300,7 @@ class Battle:
         self.emit("bow" if ranged else "swing")
 
     def do_defend(self, unit: Unit):
-        if not unit.can_act:
+        if not unit.can_act or unit.fleeing:
             return
         unit.defending = True
         unit.acted = True
@@ -300,6 +309,14 @@ class Battle:
         self.emit("guard")
         self.add_log(f"{unit.name} встаёт в стойку (+{unit.type.defend_bonus} защиты).", C.C_MUTED)
         self._maybe_auto_end()
+
+    def do_pass(self, unit: Unit):
+        """Завершить ход бойца без стойки (используется при бегстве)."""
+        if not unit.alive:
+            return
+        unit.acted = True
+        unit.moved = True
+        unit.defending = False
 
     def apply_attack(self, att: Unit, dfn: Unit):
         if not att.alive or not dfn.alive:
@@ -311,6 +328,7 @@ class Battle:
             self.emit("miss")
             self.pop_text(dfn.pos, "промах", (190, 190, 180), 18)
             self.add_log(f"{who} {verb} {dfn.name}: промах ({res.chance}%).", C.C_MUTED)
+            self._maybe_auto_end()
             return
         self.emit("crit" if res.crit else "hit")
         color = C.C_GOLD if res.crit else (240, 210, 190)
@@ -336,15 +354,24 @@ class Battle:
                 self.add_log(f"{dfn.name} ({dfn.type.name}) погиб. Ему не повезло.", C.C_HP_BAD)
             if self.selected is dfn:
                 self.selected = None
+            morale.on_ally_killed(self, dfn)
+            morale.on_enemy_killed(self, att)
+            self.check_end()
+        else:
+            morale.on_heavy_wound(self, dfn, res.damage)
             self.check_end()
         self._maybe_auto_end()
 
     def _maybe_auto_end(self):
         if self.phase == "player" and not self.auto_player and self.result is None:
-            if all(u.acted for u in self.alive("player")):
+            controllable_ready = [u for u in self.alive("player") if not u.acted and not u.fleeing]
+            if not controllable_ready:
+                # Если остались только бегущие братья — даём им автоматически пробежать перед сменой фазы
+                if any(u.fleeing and not u.acted for u in self.alive("player")):
+                    return
                 self._pending_end = True
                 self.timer = max(self.timer, 0.45)
-            elif self.selected is None or self.selected.acted:
+            elif self.selected is None or self.selected.acted or self.selected.fleeing:
                 self.select_next_ready()
 
     # --- ходы ---------------------------------------------------------------
@@ -356,6 +383,8 @@ class Battle:
         self.script = []
         self.timer = 0.25
         self.add_log(f"— Раунд {self.round}: ход бандитов —", C.C_ENEMY)
+        morale.on_phase_start(self, "enemy")
+        self.check_end()
 
     def _end_enemy_phase(self):
         self.round += 1
@@ -366,15 +395,30 @@ class Battle:
         self.script = []
         self.timer = 0.15
         self.add_log(f"— Раунд {self.round}: ход братьев —", C.C_PLAYER)
-        self.select_next_ready()
+        morale.on_phase_start(self, "player")
+        self.check_end()
+        if self.result is None:
+            self.select_next_ready()
 
     def check_end(self):
         if self.result is not None:
             return
-        if not self.alive("enemy"):
+        alive_enemies = self.alive("enemy")
+        alive_players = self.alive("player")
+
+        if not alive_enemies:
             self.result = "win"
-        elif not self.alive("player"):
+            msg = "Банда разбита. Тракт свободен."
+        elif all(u.fleeing for u in alive_enemies):
+            self.result = "win"
+            msg = "Остатки банды разбежались в панике! Тракт свободен."
+        elif not alive_players:
             self.result = "lose"
+            msg = "Отряд перебит. Вороньё слетается."
+        elif all(u.fleeing for u in alive_players):
+            self.result = "lose"
+            msg = "Братья в панике бежали с поля боя."
+
         if self.result:
             self.phase = "over"
             self.script = []
@@ -382,10 +426,7 @@ class Battle:
             self._pending_end = False
             self.stats["rounds"] = self.round
             self.emit("win" if self.result == "win" else "lose")
-            if self.result == "win":
-                self.add_log("Банда разбита. Тракт свободен.", C.C_GOLD)
-            else:
-                self.add_log("Отряд перебит. Вороньё слетается.", C.C_HP_BAD)
+            self.add_log(msg, C.C_GOLD if self.result == "win" else C.C_HP_BAD)
 
     # --- главный тик --------------------------------------------------------
     def update(self, dt: float):
@@ -419,7 +460,16 @@ class Battle:
 
         side = self.phase
         if side == "player" and not self.auto_player:
-            return                                   # ждём игрока
+            # Если остались непоходившие братья — ждём игрока;
+            # если все управляемые братья походили, автоматически прогоняем бегущих
+            if any(u.alive and not u.acted and not u.fleeing for u in self.alive("player")):
+                return
+            fleeing_actor = next((u for u in self.alive("player") if u.fleeing and not u.acted), None)
+            if fleeing_actor is None:
+                return
+            self.script = morale.plan_flee(fleeing_actor, self) + [("pause", C.AI_PAUSE)]
+            return
+
         actor = next((u for u in self.units if u.alive and u.side == side and not u.acted), None)
         if actor is None:
             if side == "enemy":
@@ -437,15 +487,22 @@ class Battle:
                 self.do_move(unit, arg)
         elif kind == "attack":
             unit = self._current_actor()
-            if unit and arg.alive and combat.in_range(unit, arg):
+            if unit and not unit.fleeing and arg.alive and combat.in_range(unit, arg):
                 self.do_attack(unit, arg)
             elif unit:
-                # Если движение прервал перехват ZoC и до цели не дошли — пересчитываем действие с места
                 self.script = ai.plan(unit, self) + [("pause", C.AI_PAUSE)]
         elif kind == "defend":
             unit = self._current_actor()
             if unit:
-                self.do_defend(unit)
+                if unit.fleeing:
+                    self.do_pass(unit)
+                else:
+                    self.do_defend(unit)
+        elif kind == "pass":
+            unit = self._current_actor()
+            if unit:
+                self.do_pass(unit)
+                self._maybe_auto_end()
         elif kind == "pause":
             self.timer = arg
 
@@ -463,7 +520,7 @@ class Battle:
         if target and target.side == "player":
             self.select(target)
             return
-        if sel is None or not sel.alive:
+        if sel is None or not sel.alive or sel.fleeing:
             return
         if target and target.side == "enemy":
             if not sel.can_act:

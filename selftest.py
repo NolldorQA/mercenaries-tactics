@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Проверки без окна: математика гексов, правила боя, ZoC и авто-бои ИИ против ИИ.
+"""Проверки без окна: математика гексов, правила боя, ZoC, боевой дух и авто-бои ИИ.
 
     python selftest.py          # 200 авто-боёв + юнит-проверки
     python selftest.py --n 500  # больше боёв для баланса
@@ -14,6 +14,7 @@ import combat
 import config as C
 from game import Battle
 from hexmap import HexMap, center, distance, neighbors, pixel_to_hex
+import morale
 from units import TYPES, Unit
 
 
@@ -62,7 +63,7 @@ def test_map():
 
 
 def test_rules():
-    print("Правила боя:")
+    print("Правила боя и ZoC:")
     b = Battle(seed=3)
     att = b.alive("player")[0]
     dfn = b.alive("enemy")[0]
@@ -110,6 +111,46 @@ def test_rules():
     check("одинаковый сид -> одинаковый бой", run(11) == run(11))
 
 
+def test_morale():
+    print("Боевой дух:")
+    b = Battle(seed=9)
+    enemies = b.alive("enemy")
+    victim = next(u for u in enemies if u.type.key == "bandit")
+    near_ally = next(u for u in enemies if u is not victim and u.type.key == "bandit")
+    far_ally = next(u for u in enemies if u is not victim and u is not near_ally)
+
+    victim.pos = (7, 5)
+    near_ally.pos = (8, 5)     # дистанция 1 -> штраф -30%
+    far_ally.pos = (13, 5)     # дистанция 6 -> вне радиуса реакции
+
+    # Принудительно ставим seed с гарантированным провалом проверки для near_ally
+    b.rng = random.Random(1)
+    victim.alive = False
+    morale.on_ally_killed(b, victim)
+    check("гибель рядом снижает боевой дух соседа", near_ally.morale < 0)
+    check("боец далеко от погибшего рядового не теряет дух", far_ally.morale == 0)
+
+    # Убийство врага поднимает мораль убийцы
+    killer = b.alive("player")[0]
+    killer.morale = 0
+    morale.on_enemy_killed(b, killer)
+    check("убийство врага воодушевляет бойца", killer.morale == 1)
+
+    # Бегущий боец теряет ZoC и его бегство засчитывается как победа, если все враги бегут
+    b2 = Battle(seed=14)
+    p0 = b2.alive("player")[0]
+    e0 = b2.alive("enemy")[0]
+    p0.pos = (5, 5)
+    e0.pos = (6, 5)
+    e0.morale = -3
+    check("бегущий боец не держит ZoC", e0 not in b2.zoc_holders_at(p0.pos, "player"))
+
+    for e in b2.alive("enemy"):
+        e.morale = -3
+    b2.check_end()
+    check("если все враги бегут — засчитывается победа", b2.result == "win")
+
+
 def simulate(n: int):
     print(f"Авто-бои (ИИ за обе стороны), {n} шт.:")
     wins, rounds, losses, kills, stuck = 0, [], [], [], 0
@@ -141,6 +182,7 @@ def main():
     test_hexmath()
     test_map()
     test_rules()
+    test_morale()
     simulate(args.n)
     print("\nВсе проверки прошли.")
 

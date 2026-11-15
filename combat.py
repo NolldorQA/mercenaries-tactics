@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import config as C
 from hexmap import distance
+import morale
 from units import Unit
 
 
@@ -20,11 +21,19 @@ def modifiers(att: Unit, dfn: Unit, battle, zoc_bonus: int = 0) -> list[tuple[st
     if zoc_bonus:
         mods.append(("Перехват (ZoC)", zoc_bonus))
 
+    m_att = morale.hit_mod(att)
+    if m_att:
+        mods.append((f"Дух ({morale.label(att.morale)})", m_att))
+
     atk_terrain = battle.map.at(att.pos)
     if atk_terrain.atk_bonus:
         mods.append((atk_terrain.name + " (позиция)", atk_terrain.atk_bonus))
 
     mods.append(("Защита цели", -dfn.type.defense))
+    m_dfn = morale.def_mod(dfn)
+    if m_dfn:
+        mods.append((f"Дух цели ({morale.label(dfn.morale)})", -m_dfn))
+
     def_terrain = battle.map.at(dfn.pos)
     if def_terrain.def_bonus:
         mods.append((def_terrain.name + " (укрытие)", -def_terrain.def_bonus))

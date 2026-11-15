@@ -1,9 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Типы бойцов и сам боец.
-
-Правила намеренно простые: здоровье, атака, защита, урон, движение, дальность.
-Никакой усталости, морали и брони — это прототип.
-"""
+"""Типы бойцов и сам боец."""
 from __future__ import annotations
 
 import random
@@ -23,31 +19,32 @@ class UnitType:
     move: int           # очки движения за ход
     rng: int            # дальность атаки в гексах (1 = ближний бой)
     icon: str           # sword | shield | bow | hammer | cleaver | crown
+    resolve: int = 50   # стойкость (базовый шанс выдержать проверку боевого духа, %)
     defend_bonus: int = C.DEFEND_BONUS
     desc: str = ""
 
 
 TYPES: dict[str, UnitType] = {
     # --- братья (игрок) ---
-    #                 имя          HP  атака защ  урон      ход дальн иконка
-    "recruit": UnitType("recruit", "Новобранец", 40, 60, 10, (14, 22), 4, 1, "sword",
+    #                 имя          HP  атака защ  урон      ход дальн иконка  стойк
+    "recruit": UnitType("recruit", "Новобранец", 40, 60, 10, (14, 22), 4, 1, "sword", resolve=42,
                         desc="Дёшево и сердито. Держится в строю — живёт дольше."),
-    "veteran": UnitType("veteran", "Ветеран", 50, 70, 20, (20, 31), 4, 1, "hammer",
-                        desc="Бьёт больно и попадает часто. Береги его."),
-    "shield": UnitType("shield", "Щитоносец", 60, 55, 25, (13, 21), 3, 1, "shield",
+    "veteran": UnitType("veteran", "Ветеран", 50, 70, 20, (20, 31), 4, 1, "hammer", resolve=78,
+                        desc="Бьёт больно и попадает часто. Вдохновляет новичков рядом."),
+    "shield": UnitType("shield", "Щитоносец", 60, 55, 25, (13, 21), 3, 1, "shield", resolve=62,
                        defend_bonus=C.SHIELD_DEFEND_BONUS,
                        desc="Танк. В стойке почти не пробить, держит фланг."),
-    "archer": UnitType("archer", "Лучник", 35, 65, 5, (15, 25), 4, 3, "bow",
+    "archer": UnitType("archer", "Лучник", 35, 65, 5, (15, 25), 4, 3, "bow", resolve=48,
                        desc="Достаёт на 3 гекса. Враг вплотную сбивает прицел."),
     # --- бандиты (ИИ) ---
-    "bandit": UnitType("bandit", "Бандит", 38, 55, 8, (13, 21), 4, 1, "sword",
-                       desc="Мясо. Опасен только толпой."),
-    "thug": UnitType("thug", "Головорез", 47, 65, 15, (17, 28), 4, 1, "cleaver",
+    "bandit": UnitType("bandit", "Бандит", 38, 55, 8, (13, 21), 4, 1, "sword", resolve=40,
+                       desc="Мясо. Опасен только толпой, легко дрогнет."),
+    "thug": UnitType("thug", "Головорез", 47, 65, 15, (17, 28), 4, 1, "cleaver", resolve=58,
                      desc="Крепкий melee, ищет раненых."),
-    "poacher": UnitType("poacher", "Браконьер", 32, 60, 5, (13, 21), 4, 3, "bow",
+    "poacher": UnitType("poacher", "Браконьер", 32, 60, 5, (13, 21), 4, 3, "bow", resolve=45,
                         desc="Стреляет издалека, вблизи хилый."),
-    "chief": UnitType("chief", "Вожак", 61, 66, 22, (20, 31), 3, 1, "crown",
-                      desc="Босс банды. Зазевавшегося убивает с двух ударов."),
+    "chief": UnitType("chief", "Вожак", 61, 66, 22, (20, 31), 3, 1, "crown", resolve=82,
+                      desc="Босс банды. Удерживает сброд от бегства, пока жив."),
 }
 
 BROTHER_NAMES = ["Грим", "Хальвар", "Ульф", "Бьорн", "Сигурд", "Рагнар", "Торвальд",
@@ -68,6 +65,7 @@ class Unit:
     pos: tuple[int, int]
     name: str
     hp: int = 0
+    morale: int = 0           # +1 воодушевлён | 0 спокоен | -1 встревожен | -2 сломлен | -3 бежит
     moved: bool = False       # уже перемещался в этом ходу
     acted: bool = False       # уже атаковал/встал в стойку -> ход окончен
     defending: bool = False
@@ -98,6 +96,14 @@ class Unit:
         return self.type.rng > 1
 
     @property
+    def leader(self) -> bool:
+        return self.type.key in ("veteran", "chief")
+
+    @property
+    def fleeing(self) -> bool:
+        return self.alive and self.morale <= -3
+
+    @property
     def done(self) -> bool:
         return self.acted
 
@@ -120,6 +126,8 @@ class Unit:
     def status_text(self) -> str:
         if not self.alive:
             return "погиб"
+        if self.fleeing:
+            return "бежит"
         if self.acted:
             return "походил"
         if self.moved:

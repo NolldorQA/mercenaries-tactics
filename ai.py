@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""ИИ бандитов (и автопилот для братьев в режиме демо) с учётом Зон Контроля (ZoC)."""
+"""ИИ бандитов (и автопилот для братьев в режиме демо) с учётом ZoC и боевого духа."""
 from __future__ import annotations
 
 import combat
 import config as C
 from hexmap import distance
+import morale
 
 
 def _zoc_exit_penalty(unit, path: list, battle) -> float:
@@ -37,22 +38,22 @@ def _attack_score(unit, target, h, cost, path, battle) -> float:
     score += (1.0 - target.hp_frac) * 10      # добиваем раненых
     if target.ranged:
         score += 7                            # выносим и связываем стрелков
-    if target.type.key == "chief":
-        score += 4
+    if target.type.key in ("chief", "veteran"):
+        score += 5                            # убийство лидера обрушит мораль врага
+    if target.morale < 0 and not target.fleeing:
+        score += abs(target.morale) * 3.0     # дожимаем дрогнувших
 
     terr = battle.map.at(h)
     score += terr.def_bonus * 0.25 + terr.atk_bonus * 0.2
 
     enemies = [e for e in battle.units if e.alive and e.side != unit.side]
-    engaged_by = [e for e in enemies if distance(h, e.pos) == 1]
+    engaged_by = [e for e in enemies if distance(h, e.pos) == 1 and not e.fleeing]
 
     if unit.ranged:
-        # Лучник избегает попадать в чужой ZoC
         score -= len(engaged_by) * 8.0
         if 2 <= distance(h, target.pos) <= 3:
             score += 4
     else:
-        # Боец ближнего боя получает бонус за связывание чужих стрелков своим ZoC
         locked_ranged = sum(1 for e in engaged_by if e.ranged)
         score += locked_ranged * 5.5
         if len(engaged_by) >= 3:
@@ -64,14 +65,16 @@ def _attack_score(unit, target, h, cost, path, battle) -> float:
 
 
 def _approach_score(unit, h, cost, path, battle) -> float:
-    enemies = [e for e in battle.units if e.alive and e.side != unit.side]
+    enemies = [e for e in battle.units if e.alive and e.side != unit.side and not e.fleeing]
+    if not enemies:
+        enemies = [e for e in battle.units if e.alive and e.side != unit.side]
     if not enemies:
         return -999.0
     dists = [distance(h, e.pos) for e in enemies]
     if unit.ranged:
-        want = min(abs(d - 2) for d in dists)     # держим дистанцию 2
+        want = min(abs(d - 2) for d in dists)
     else:
-        want = min(dists) - 1                     # вплотную
+        want = min(dists) - 1
     terr = battle.map.at(h)
     engaged_by = [e for e in enemies if distance(h, e.pos) == 1]
 
@@ -88,7 +91,10 @@ def _approach_score(unit, h, cost, path, battle) -> float:
 
 
 def plan(unit, battle) -> list:
-    """Вернуть сценарий хода: [('move', path), ('attack', target) | ('defend', None)]."""
+    """Вернуть сценарий хода: [('move', path), ('attack', target) | ('defend', None) | ('pass', None)]."""
+    if unit.fleeing:
+        return morale.plan_flee(unit, battle)
+
     reach = battle.reachable_for(unit)
     enemies = [e for e in battle.units if e.alive and e.side != unit.side]
     if not enemies:
