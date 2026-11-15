@@ -165,7 +165,7 @@ class Battle:
         if not unit.can_act or unit.fleeing:
             return []
         return [e for e in self.units
-                if e.alive and e.side != unit.side and combat.in_range(unit, e)]
+                if e.alive and e.side != unit.side and combat.in_range(unit, e, self)]
 
     # --- зоны контроля (ZoC) ------------------------------------------------
     def zoc_holders_at(self, h, for_side: str) -> list[Unit]:
@@ -290,7 +290,7 @@ class Battle:
         self.emit("step")
 
     def do_attack(self, att: Unit, dfn: Unit):
-        if not att.can_act or att.fleeing or not dfn.alive or not combat.in_range(att, dfn):
+        if not att.can_act or att.fleeing or not dfn.alive or not combat.in_range(att, dfn, self):
             return
         att.acted = True
         att.moved = True
@@ -487,7 +487,7 @@ class Battle:
                 self.do_move(unit, arg)
         elif kind == "attack":
             unit = self._current_actor()
-            if unit and not unit.fleeing and arg.alive and combat.in_range(unit, arg):
+            if unit and not unit.fleeing and arg.alive and combat.in_range(unit, arg, self):
                 self.do_attack(unit, arg)
             elif unit:
                 self.script = ai.plan(unit, self) + [("pause", C.AI_PAUSE)]
@@ -525,10 +525,15 @@ class Battle:
         if target and target.side == "enemy":
             if not sel.can_act:
                 self.pop_text(sel.pos, "уже походил", C.C_MUTED, 18)
-            elif combat.in_range(sel, target):
+            elif combat.in_range(sel, target, self):
                 self.do_attack(sel, target)
             else:
-                self.pop_text(h, "не достать", C.C_MUTED, 18)
+                if (sel.ranged
+                        and distance(sel.pos, target.pos) <= combat.attack_range(sel, self)
+                        and not self.map.has_line_of_sight(sel.pos, target.pos)):
+                    self.pop_text(h, "скала мешает", C.C_MUTED, 18)
+                else:
+                    self.pop_text(h, "не достать", C.C_MUTED, 18)
             return
         if sel.can_move:
             reach = self.reachable_for(sel)

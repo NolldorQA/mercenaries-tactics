@@ -81,12 +81,35 @@ def test_rules():
     check("окружение даёт +10%", combat.hit_chance(att, dfn, b) == min(C.HIT_MAX, base + C.FLANK_BONUS))
 
     archer = next(u for u in b.alive("player") if u.ranged)
+    archer.pos = (4, 5)
+    b.map.terrain[(4, 5)] = "plain"
+    b.map.terrain[(5, 5)] = "plain"
+    b.map.terrain[(6, 5)] = "plain"
+    b.map.terrain[(7, 5)] = "plain"
+    b.map.terrain[(8, 5)] = "plain"
     foe = b.alive("enemy")[1]
-    foe.pos = next(n for n in neighbors(archer.pos) if b.unit_at(n) is None)
+    foe.pos = (5, 5)
     far_target = b.alive("enemy")[2]
-    far_target.pos = (archer.pos[0] + 3, archer.pos[1])
-    check("лучник достаёт на 3 гекса", combat.in_range(archer, far_target))
-    check("мечник не достаёт на 3 гекса", not combat.in_range(att, far_target))
+    far_target.pos = (7, 5)
+    check("лучник достаёт на 3 гекса", combat.in_range(archer, far_target, b))
+    check("мечник не достаёт на 3 гекса", not combat.in_range(att, far_target, b))
+
+    # Скалы перекрывают линию прострела
+    b.map.terrain[(5, 5)] = "rock"
+    check("скала на пути перекрывает выстрел лучника", not combat.in_range(archer, far_target, b))
+    check("линия видимости симметрична",
+          all(b.map.has_line_of_sight(x, y) == b.map.has_line_of_sight(y, x)
+              for x in [(4, 5), (6, 4), (7, 7)] for y in [(7, 5), (5, 3), (9, 6)]))
+    b.map.terrain[(5, 5)] = "plain"
+
+    # Холм увеличивает дальность лучника до 4 гексов
+    very_far_target = b.alive("enemy")[3]
+    very_far_target.pos = (8, 5)
+    check("с луга лучник не достаёт на 4 гекса", not combat.in_range(archer, very_far_target, b))
+    b.map.terrain[(4, 5)] = "hill"
+    check("с холма лучник достаёт на 4 гекса", combat.in_range(archer, very_far_target, b))
+    att.pos = (4, 5)
+    check("холм не увеличивает дальность ближнего боя", not combat.in_range(att, far_target, b))
 
     # Проверка Зон Контроля (ZoC)
     b_zoc = Battle(seed=5)

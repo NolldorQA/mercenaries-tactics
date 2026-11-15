@@ -153,10 +153,17 @@ class Renderer:
 
         if hover_hex is not None:
             hovered_u = battle.unit_at(hover_hex)
-            if hovered_u and hovered_u.side == "enemy" and not hovered_u.ranged and not hovered_u.fleeing:
-                for nh in neighbors(hovered_u.pos):
-                    if battle.map.passable(nh):
-                        pygame.draw.polygon(self.fx, (*C.C_ATTACK, 40), corners(nh, 0.92))
+            if hovered_u and hovered_u.side == "enemy":
+                if not hovered_u.ranged and not hovered_u.fleeing:
+                    for nh in neighbors(hovered_u.pos):
+                        if battle.map.passable(nh):
+                            pygame.draw.polygon(self.fx, (*C.C_ATTACK, 40), corners(nh, 0.92))
+                if (battle.player_turn and sel and sel.alive and sel.ranged
+                        and distance(sel.pos, hovered_u.pos) <= combat.attack_range(sel, battle)
+                        and not battle.map.has_line_of_sight(sel.pos, hovered_u.pos)):
+                    ax, ay = center(sel.pos)
+                    bx, by = center(hovered_u.pos)
+                    pygame.draw.line(self.fx, (*C.C_ATTACK, 140), (ax, ay), (bx, by), 2)
             pygame.draw.polygon(self.fx, (255, 255, 255, 120), corners(hover_hex, 0.985), 2)
 
         # трупы
@@ -372,9 +379,11 @@ class Renderer:
             self.text("стойка", x + 265, y + 10, 15, shade(C.C_MOVE, 1.6), True, "center")
         y += 28
         t = u.type
+        eff_rng = combat.attack_range(u, battle)
+        rng_str = f"{eff_rng} (+{eff_rng - t.rng})" if eff_rng > t.rng else f"{eff_rng}"
         rows = [("Атака", f"{t.hit}%"), ("Защита", f"{t.defense}"),
                 ("Урон", f"{t.dmg[0]}–{t.dmg[1]}"), ("Движение", f"{t.move}"),
-                ("Дальность", f"{t.rng}"), ("Стойкость", f"{t.resolve}%")]
+                ("Дальность", rng_str), ("Стойкость", f"{t.resolve}%")]
         for i, (k, v) in enumerate(rows):
             col = i % 2
             row = i // 2
@@ -395,7 +404,11 @@ class Renderer:
         target = battle.unit_at(hover_hex) if hover_hex else None
         if sel and target and target.side != sel.side:
             chance = combat.hit_chance(sel, target, battle)
-            can = combat.in_range(sel, target) and sel.can_act
+            can = combat.in_range(sel, target, battle) and sel.can_act
+            los_blocked = (sel.ranged
+                           and distance(sel.pos, target.pos) <= combat.attack_range(sel, battle)
+                           and not battle.map.has_line_of_sight(sel.pos, target.pos))
+            reason = "" if can else ("  (скала мешает)" if los_blocked else "  (не достать)")
             self.text("ЦЕЛЬ: " + target.name, x, y, 18, C.C_ENEMY, True)
             self.text(f"{target.hp}/{target.max_hp} HP", x + w, y, 17, C.C_MUTED, anchor="topright")
             y += 24
@@ -403,7 +416,7 @@ class Renderer:
             self.text(f"{chance}%", x, y, 40, col, True)
             self.text("шанс попадания", x + 92, y + 6, 16, C.C_MUTED)
             lo, hi = sel.type.dmg
-            self.text(f"урон {lo}–{hi}" + ("" if can else "  (не достать)"), x + 92, y + 24, 17,
+            self.text(f"урон {lo}–{hi}" + reason, x + 92, y + 24, 17,
                       C.C_TEXT if can else C.C_MUTED)
             y += 48
             for name, val in combat.modifiers(sel, target, battle)[:5]:
@@ -412,7 +425,7 @@ class Renderer:
                           C.C_HP_GOOD if val > 0 else C.C_HP_BAD, True, "topright")
                 y += 17
             y += 3
-            if combat.in_range(target, sel) and not target.fleeing:
+            if combat.in_range(target, sel, battle) and not target.fleeing:
                 lo2, hi2 = target.type.dmg
                 back = combat.hit_chance(target, sel, battle)
                 self.text(f"Ответный удар: {lo2}–{hi2} при {back}%", x, y, 16, shade(C.C_ENEMY, 1.25))
@@ -430,6 +443,10 @@ class Renderer:
             info = [("Стоимость входа", str(t.move_cost) if t.passable else "непроходимо"),
                     ("Защита стоящего", f"{t.def_bonus:+d}"),
                     ("Атака отсюда", f"{t.atk_bonus:+d}")]
+            if t.key == "hill":
+                info.append(("Дальность лука", f"+{C.HILL_RANGE_BONUS} (до 4)"))
+            elif t.blocks_sight:
+                info.append(("Прострел", "перекрывает"))
             for k, v in info:
                 self.text(k, x, y, 17, C.C_MUTED)
                 self.text(v, x + w, y, 17, C.C_TEXT, True, "topright")
@@ -537,10 +554,10 @@ class Renderer:
             "Уровни духа: воодушевлён (+10% атк / +5 защ), спокоен, встревожен, сломлен, бежит.",
             "Паникующий боец (бежит) теряет контроль, не держит ZoC и бежит к краю карты.",
             "Зона контроля (ZoC): выход из соседнего с врагом гекса даёт ему свободный удар (+10%).",
-            "Лучник бьёт на 3 гекса, но враг вплотную сбивает прицел (−25%).",
+            "Лучник бьёт на 3 гекса (с холма — на 4), не стреляет сквозь скалы; вплотную −25%.",
             "Бросок 1–5 — крит (урон ×1.5). Шанс всегда в пределах 10–95%.",
             "",
-            "Местность: лес +15 защиты, холм +10 защиты и +5 атаки, топь −10 защиты.",
+            "Местность: лес +15 защ., холм +10 защ. / +5 атк. / +1 дальн. лука, топь −10 защ.",
             "Победа — перебить банду или обратить остатки в бегство.",
         ]
         y = box.y + 72

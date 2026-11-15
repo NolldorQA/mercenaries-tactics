@@ -58,8 +58,27 @@ def hit_chance(att: Unit, dfn: Unit, battle, zoc_bonus: int = 0) -> int:
     return max(C.HIT_MIN, min(C.HIT_MAX, total))
 
 
-def in_range(att: Unit, dfn: Unit) -> bool:
-    return distance(att.pos, dfn.pos) <= att.type.rng
+def attack_range(att: Unit, battle=None, pos=None) -> int:
+    """Эффективная дальность атаки (стрелок на холме получает +1 гекс, до 4)."""
+    rng = att.type.rng
+    if att.ranged and battle is not None:
+        p = att.pos if pos is None else pos
+        if battle.map.at(p).key == "hill":
+            rng += C.HILL_RANGE_BONUS
+    return rng
+
+
+def can_attack_from(att: Unit, from_pos, target_pos, battle=None) -> bool:
+    """Проверка дистанции и отсутствия скал на линии выстрела."""
+    if distance(from_pos, target_pos) > attack_range(att, battle, pos=from_pos):
+        return False
+    if att.ranged and battle is not None:
+        return battle.map.has_line_of_sight(from_pos, target_pos)
+    return True
+
+
+def in_range(att: Unit, dfn: Unit, battle=None) -> bool:
+    return can_attack_from(att, att.pos, dfn.pos, battle=battle)
 
 
 def avg_damage(att: Unit) -> float:

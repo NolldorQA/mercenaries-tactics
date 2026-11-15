@@ -51,8 +51,13 @@ def _attack_score(unit, target, h, cost, path, battle) -> float:
 
     if unit.ranged:
         score -= len(engaged_by) * 8.0
-        if 2 <= distance(h, target.pos) <= 3:
+        if terr.key == "hill":
+            score += 3.0
+        max_rng = combat.attack_range(unit, battle, pos=h)
+        if 2 <= distance(h, target.pos) <= max_rng:
             score += 4
+        if terr.key == "hill":
+            score += 2.5
     else:
         locked_ranged = sum(1 for e in engaged_by if e.ranged)
         score += locked_ranged * 5.5
@@ -81,6 +86,8 @@ def _approach_score(unit, h, cost, path, battle) -> float:
     score = -want * 5.0 + terr.def_bonus * 0.35 - cost * 0.2
     if unit.ranged:
         score -= len(engaged_by) * 8.0
+        if terr.key == "hill":
+            score += 3.0
     else:
         score += sum(4.0 for e in engaged_by if e.ranged)
         if len(engaged_by) >= 3:
@@ -111,7 +118,7 @@ def plan(unit, battle) -> list:
         if not path:
             continue
         for target in enemies:
-            if distance(h, target.pos) <= unit.type.rng:
+            if combat.can_attack_from(unit, h, target.pos, battle):
                 s = _attack_score(unit, target, h, cost, path, battle) + battle.rng.uniform(0, 2)
                 if best_attack is None or s > best_attack[0]:
                     best_attack = (s, h, target, path)

@@ -21,10 +21,11 @@ class Terrain:
     key: str
     name: str
     color: tuple
-    move_cost: int      # сколько очков движения стоит вход
-    def_bonus: int      # прибавка к защите стоящего здесь
-    atk_bonus: int      # прибавка к атаке отсюда
+    move_cost: int          # сколько очков движения стоит вход
+    def_bonus: int          # прибавка к защите стоящего здесь
+    atk_bonus: int          # прибавка к атаке отсюда
     passable: bool
+    blocks_sight: bool = False  # перекрывает ли линию прострела
 
 
 TERRAINS = {
@@ -32,7 +33,7 @@ TERRAINS = {
     "forest": Terrain("forest", "Лес", (58, 74, 48), 2, 15, 0, True),
     "hill": Terrain("hill", "Холм", (118, 108, 76), 2, 10, 5, True),
     "swamp": Terrain("swamp", "Топь", (62, 84, 80), 2, -10, 0, True),
-    "rock": Terrain("rock", "Скалы", (92, 86, 80), 99, 0, 0, False),
+    "rock": Terrain("rock", "Скалы", (92, 86, 80), 99, 0, 0, False, blocks_sight=True),
 }
 
 # смещения соседей для odd-r (чётные / нечётные строки)
@@ -58,12 +59,46 @@ def to_axial(h: Hex) -> tuple[int, int]:
     return c - (r - (r & 1)) // 2, r
 
 
+def to_offset(q: int, r: int) -> Hex:
+    return q + (r - (r & 1)) // 2, r
+
+
 def distance(a: Hex, b: Hex) -> int:
     """Расстояние в гексах (кубическая метрика)."""
     aq, ar = to_axial(a)
     bq, br = to_axial(b)
     dq, dr = aq - bq, ar - br
     return (abs(dq) + abs(dr) + abs(dq + dr)) // 2
+
+
+def _cube_round(fx: float, fy: float, fz: float) -> Hex:
+    rx, ry, rz = round(fx), round(fy), round(fz)
+    dx, dy, dz = abs(rx - fx), abs(ry - fy), abs(rz - fz)
+    if dx > dy and dx > dz:
+        rx = -ry - rz
+    elif dy > dz:
+        ry = -rx - rz
+    else:
+        rz = -rx - ry
+    return to_offset(rx, rz)
+
+
+def _hex_line(a: Hex, b: Hex, eps: tuple[float, float, float]) -> list[Hex]:
+    """Промежуточные гексы на отрезке от центра a до центра b."""
+    n = distance(a, b)
+    if n <= 1:
+        return []
+    aq, ar = to_axial(a)
+    bq, br = to_axial(b)
+    ax, ay, az = aq + eps[0], -aq - ar + eps[1], ar + eps[2]
+    bx, by, bz = bq + eps[0], -bq - br + eps[1], br + eps[2]
+    out: list[Hex] = []
+    for i in range(1, n):
+        t = i / n
+        h = _cube_round(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
+        if h != a and h != b and h not in out:
+            out.append(h)
+    return out
 
 
 def center(h: Hex) -> tuple[float, float]:
@@ -112,6 +147,19 @@ class HexMap:
 
     def passable(self, h: Hex) -> bool:
         return in_bounds(h) and self.at(h).passable
+
+    def blocks_sight(self, h: Hex) -> bool:
+        return not in_bounds(h) or self.at(h).blocks_sight
+
+    def has_line_of_sight(self, a: Hex, b: Hex) -> bool:
+        """Есть ли прямой прострел между a и b (непроходимые скалы перекрывают линию)."""
+        if distance(a, b) <= 1:
+            return True
+        line_a = _hex_line(a, b, (1e-6, 2e-6, -3e-6))
+        line_b = _hex_line(a, b, (-1e-6, -2e-6, 3e-6))
+        blocked_a = any(self.blocks_sight(h) for h in line_a)
+        blocked_b = any(self.blocks_sight(h) for h in line_b)
+        return not (blocked_a and blocked_b)
 
     def all_hexes(self) -> list[Hex]:
         return list(self.terrain.keys())

@@ -11,7 +11,7 @@ HEADER_H = 56
 PANEL_W = 330
 FIELD_W = WINDOW_W - PANEL_W          # область боя слева
 FPS = 60
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 TITLE = f"Наёмники v{VERSION} — тактический прототип"
 
 # --- гексовая сетка (pointy-top, раскладка odd-r) ---------------------------
@@ -31,6 +31,7 @@ SHIELD_DEFEND_BONUS = 25              # у щитоносца стойка кр�
 FLANK_BONUS = 10                      # за каждого союзника рядом с целью (кроме первого)
 FLANK_MAX = 20
 RANGED_MELEE_PENALTY = 25             # лучнику мешают враги вплотную
+HILL_RANGE_BONUS = 1                  # холм увеличивает дальность стрельбы (+1 гекс, до 4)
 HIT_MIN, HIT_MAX = 10, 95             # шанс попадания всегда в этих пределах
 CRIT_ROLL = 5                         # бросок <= 5 — крит
 CRIT_MULT = 1.5
