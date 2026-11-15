@@ -22,6 +22,7 @@ class UnitType:
     resolve: int = 50   # стойкость (базовый шанс выдержать проверку боевого духа, %)
     defend_bonus: int = C.DEFEND_BONUS
     desc: str = ""
+    sprite: str | None = None
 
 
 TYPES: dict[str, UnitType] = {
@@ -33,7 +34,8 @@ TYPES: dict[str, UnitType] = {
                         desc="Бьёт больно и попадает часто. Вдохновляет новичков рядом."),
     "shield": UnitType("shield", "Щитоносец", 60, 55, 25, (13, 21), 3, 1, "shield", resolve=62,
                        defend_bonus=C.SHIELD_DEFEND_BONUS,
-                       desc="Танк. В стойке почти не пробить, держит фланг."),
+                       desc="Танк. В стойке почти не пробить, держит фланг.",
+                       sprite="tank"),
     "archer": UnitType("archer", "Лучник", 35, 65, 5, (15, 25), 4, 3, "bow", resolve=48,
                        desc="Достаёт на 3 гекса (с холма — на 4). Враг вплотную сбивает прицел."),
     # --- бандиты (ИИ) ---
@@ -159,5 +161,6 @@ def make_side(side: str, roster: list[str], positions: list[tuple[int, int]],
     for i, (key, pos) in enumerate(zip(roster, positions)):
         t = TYPES[key]
         nm = pool[i % len(pool)]
-        units.append(Unit(uid=start_uid + i, type=t, side=side, pos=pos, name=nm))
+        facing = 1 if side == "player" else -1
+        units.append(Unit(uid=start_uid + i, type=t, side=side, pos=pos, name=nm, facing=facing))
     return units

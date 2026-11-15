@@ -198,6 +198,117 @@ def simulate(n: int):
     return wins / max(1, n)
 
 
+
+def test_sprites():
+    print("Спрайты и анимации:")
+    import json
+    import os
+    import sys
+    import types
+    from game import AttackAnim, MoveAnim
+
+    assets_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    meta_path = os.path.join(assets_dir, "tank.json")
+    sheet_path = os.path.join(assets_dir, "tank.png")
+    check("файлы атласа assets/tank.json и assets/tank.png существуют",
+          os.path.isfile(meta_path) and os.path.isfile(sheet_path))
+
+    with open(meta_path, "r", encoding="utf-8") as f:
+        meta = json.load(f)
+    anims_meta = meta.get("animations", {})
+    check("в метаданных есть idle (4), attack (5), run (6), death (6)",
+          len(anims_meta.get("idle", {}).get("frames", [])) == 4
+          and len(anims_meta.get("attack", {}).get("frames", [])) == 5
+          and len(anims_meta.get("run", {}).get("frames", [])) == 6
+          and len(anims_meta.get("death", {}).get("frames", [])) == 6)
+
+    has_pygame = True
+    try:
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+        os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+        import pygame
+        pygame.init()
+        pygame.display.set_mode((320, 240))
+    except ModuleNotFoundError:
+        has_pygame = False
+        # Минимальная заглушка pygame для проверки логики SpriteBank/SpriteSet без GUI
+        class _DummyRect:
+            def __init__(self, x, y, w, h):
+                self.x, self.y, self.width, self.height = x, y, w, h
+
+        class _DummySurface:
+            def __init__(self, size, flags=0):
+                self._w, self._h = size
+            def get_size(self):
+                return (self._w, self._h)
+            def get_width(self):
+                return self._w
+            def get_height(self):
+                return self._h
+            def convert_alpha(self):
+                return self
+            def subsurface(self, rect):
+                return _DummySurface((rect.width, rect.height))
+            def copy(self):
+                return _DummySurface((self._w, self._h))
+            def fill(self, *args, **kwargs):
+                pass
+            def blit(self, *args, **kwargs):
+                pass
+
+        dummy_pg = types.ModuleType("pygame")
+        dummy_pg.SRCALPHA = 65536
+        dummy_pg.BLEND_RGBA_MULT = 1
+        dummy_pg.BLEND_RGBA_ADD = 2
+        dummy_pg.Rect = _DummyRect
+        dummy_pg.Surface = _DummySurface
+        dummy_pg.display = types.SimpleNamespace(get_surface=lambda: None)
+        dummy_pg.image = types.SimpleNamespace(load=lambda p: _DummySurface((903, 544)))
+        dummy_pg.transform = types.SimpleNamespace(
+            smoothscale=lambda s, sz: _DummySurface(sz),
+            scale=lambda s, sz: _DummySurface(sz),
+            flip=lambda s, fx, fy: _DummySurface(s.get_size()),
+        )
+        sys.modules["pygame"] = dummy_pg
+
+    from sprites import SpriteBank
+
+    bank = SpriteBank(assets_dir)
+    tank = bank.get("tank")
+    check("атлас щитоносца (tank) загружается через SpriteBank", tank is not None)
+    check("у спрайта есть все 4 анимации", all(k in tank.animations for k in ("idle", "attack", "run", "death")))
+
+    b = Battle(seed=4)
+    shield = next((u for u in b.alive("player") if u.type.key == "shield"), None)
+    enemy = b.alive("enemy")[0]
+    check("щитоносец отряда использует спрайт tank и смотрит вправо", shield is not None and shield.facing == 1)
+    check("враги на старте смотрят влево", enemy.facing == -1)
+
+    anim_name, _, _ = tank.select_frame(shield, b, 0.2)
+    check("в покое выбирается анимация idle", anim_name == "idle")
+
+    b.anim = MoveAnim(shield, [shield.pos, (shield.pos[0] + 1, shield.pos[1])])
+    anim_name, _, _ = tank.select_frame(shield, b, 0.2)
+    check("при движении выбирается анимация run", anim_name == "run")
+
+    b.anim = AttackAnim(shield, enemy, impact_t=0.45)
+    b.anim.t = 0.5
+    anim_name, _, _ = tank.select_frame(shield, b, 0.2)
+    check("при ударе выбирается анимация attack", anim_name == "attack")
+    b.anim = None
+
+    shield.alive = False
+    shield.death_t = 0.8
+    anim_name, _, fr_death = tank.select_frame(shield, b, 0.2)
+    check("после гибели выбирается анимация death", anim_name == "death")
+    surf, ax, ay = fr_death.surface(-1, acted=True, flashing=True)
+    check("генерация зеркального/вспыхнувшего кадра работает", surf.get_width() > 0 and ax > 0 and ay > 0)
+
+    if has_pygame:
+        import pygame
+        pygame.quit()
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--n", type=int, default=200)
@@ -206,6 +317,7 @@ def main():
     test_map()
     test_rules()
     test_morale()
+    test_sprites()
     simulate(args.n)
     print("\nВсе проверки прошли.")
 

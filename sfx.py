@@ -63,6 +63,14 @@ def _seq(*parts):
     return out
 
 
+def pre_init():
+    """Настроить параметры микшера до pygame.init(), чтобы SDL не переоткрывал аудиоустройство."""
+    try:
+        pygame.mixer.pre_init(frequency=RATE, size=-16, channels=1, buffer=512)
+    except Exception:
+        pass
+
+
 class Sfx:
     def __init__(self, enabled=True):
         self.enabled = enabled
@@ -70,7 +78,8 @@ class Sfx:
         if not enabled:
             return
         try:
-            pygame.mixer.init(frequency=RATE, size=-16, channels=1, buffer=512)
+            if not pygame.mixer.get_init():
+                pygame.mixer.init(frequency=RATE, size=-16, channels=1, buffer=512)
             recipes = {
                 "click": _tone(880, 0.05, 30, "square", 0.18),
                 "step": _noise(0.07, 26, 0.22, 0.18),
@@ -103,3 +112,13 @@ class Sfx:
 
     def on_event(self, name: str, **kw):
         self.play(name)
+
+    def shutdown(self):
+        self.enabled = False
+        self.sounds.clear()
+        try:
+            if pygame.mixer.get_init():
+                pygame.mixer.stop()
+                pygame.mixer.quit()
+        except Exception:
+            pass

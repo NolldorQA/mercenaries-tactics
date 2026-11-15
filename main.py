@@ -12,6 +12,14 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
+
+# Физические скан-коды SDL2 — срабатывают независимо от русской/английской раскладки
+SCANCODE_A = 4
+SCANCODE_D = 7
+SCANCODE_H = 11
+SCANCODE_R = 21
+SCANCODE_ESCAPE = 41
 
 
 def parse_args(argv=None):
@@ -28,6 +36,32 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
+def _shutdown_pygame(sfx):
+    """Безопасное завершение SDL/pygame на Windows без зависания окна (0xCFFFFFFF)."""
+    import pygame
+
+    # Мгновенно закрываем окно, чтобы Windows не считал его зависшим
+    try:
+        pygame.display.quit()
+    except Exception:
+        pass
+
+    # Выгружаем звук и SDL в фоновом потоке с таймаутом на случай блокировки WASAPI/DirectSound
+    def _cleanup():
+        try:
+            sfx.shutdown()
+        except Exception:
+            pass
+        try:
+            pygame.quit()
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_cleanup, daemon=True)
+    t.start()
+    t.join(timeout=0.4)
+
+
 def main(argv=None):
     args = parse_args(argv)
     if args.headless:
@@ -39,9 +73,18 @@ def main(argv=None):
     from game import Battle
     from hexmap import pixel_to_hex
     from render import Renderer
+    import sfx as sfx_mod
     from sfx import Sfx
 
+    if not args.mute and not args.headless:
+        sfx_mod.pre_init()
+
     pygame.init()
+    try:
+        pygame.key.stop_text_input()
+    except Exception:
+        pass
+
     screen = pygame.display.set_mode((C.WINDOW_W, C.WINDOW_H))
     pygame.display.set_caption(C.TITLE)
     clock = pygame.time.Clock()
@@ -67,15 +110,18 @@ def main(argv=None):
         for ev in pygame.event.get():
             if ev.type == pygame.QUIT:
                 running = False
+                break
             elif ev.type == pygame.KEYDOWN:
-                if ev.key == pygame.K_ESCAPE:
+                sc = getattr(ev, "scancode", None)
+                if ev.key == pygame.K_ESCAPE or sc == SCANCODE_ESCAPE:
                     running = False
-                elif ev.key == pygame.K_r:
+                    break
+                elif ev.key == pygame.K_r or sc == SCANCODE_R:
                     battle = new_battle()
                     show_help = False
-                elif ev.key == pygame.K_h:
+                elif ev.key == pygame.K_h or sc == SCANCODE_H:
                     show_help = not show_help
-                elif ev.key == pygame.K_a:
+                elif ev.key == pygame.K_a or sc == SCANCODE_A:
                     battle.auto_player = not battle.auto_player
                     battle.script = []
                     battle.add_log("Демо-режим " + ("включён" if battle.auto_player else "выключен"), C.C_GOLD)
@@ -86,7 +132,7 @@ def main(argv=None):
                     if battle.player_turn and not battle.busy:
                         battle.select_next_ready()
                         sfx.play("click")
-                elif ev.key == pygame.K_d:
+                elif ev.key == pygame.K_d or sc == SCANCODE_D:
                     if battle.player_turn and not battle.busy and battle.selected:
                         battle.do_defend(battle.selected)
                 elif pygame.K_1 <= ev.key <= pygame.K_9:
@@ -104,6 +150,9 @@ def main(argv=None):
                 elif ev.button == 3 and battle.player_turn and not battle.busy and battle.selected:
                     battle.do_defend(battle.selected)
 
+        if not running:
+            break
+
         battle.update(dt)
         renderer.draw(battle, hover_hex, show_help)
         pygame.display.flip()
@@ -115,8 +164,11 @@ def main(argv=None):
     if args.shot:
         pygame.image.save(screen, args.shot)
         print("скриншот:", args.shot)
-    pygame.quit()
-    return 0
+
+    _shutdown_pygame(sfx)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
 
 
 if __name__ == "__main__":

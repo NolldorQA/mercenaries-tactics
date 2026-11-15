@@ -14,6 +14,7 @@ import combat
 import config as C
 from hexmap import TERRAINS, center, corners, distance, neighbors
 import morale
+from sprites import SpriteBank
 from units import Unit
 
 
@@ -51,6 +52,7 @@ class Renderer:
         self.canvas = pygame.Surface((C.WINDOW_W, C.WINDOW_H))
         self.fx = pygame.Surface((C.WINDOW_W, C.WINDOW_H), pygame.SRCALPHA)
         self._fonts: dict = {}
+        self.sprites = SpriteBank()
         self._log_cache_key = None
         self._log_lines: list = []
 
@@ -200,63 +202,108 @@ class Renderer:
         sel = battle.selected
         targets = {u.uid for u in battle.targets_for(sel)} if (sel and battle.player_turn) else set()
         pulse = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() * 0.006)
-        for u in sorted(battle.units, key=lambda x: (x.pos[1], x.pos[0])):
-            if not u.alive:
+        now_sec = pygame.time.get_ticks() / 1000.0
+
+        # Сначала павшие спрайтовые бойцы (как тела на земле), затем живые по Y
+        ordered = sorted(battle.units, key=lambda x: (x.alive, x.pos[1], x.pos[0]))
+
+        # Слой теней и колец выделения под ногами бойцов
+        self.fx.fill((0, 0, 0, 0))
+        for u in ordered:
+            sp_set = self.sprites.get(u.type.sprite)
+            if not u.alive and sp_set is None:
                 continue
             cx, cy = center(u.pos)
             cx += u.offset[0]
             cy += u.offset[1]
-            r = 20
-            pygame.draw.ellipse(self.fx, (0, 0, 0, 80), (cx - 17, cy + 12, 34, 12))
-            body = u.color if not u.acted else shade(u.color, 0.62)
-            if u.flash > 0:
-                k = u.flash / 0.35
-                body = tuple(int(lerp(body[i], 255, k * 0.8)) for i in range(3))
-            pygame.draw.circle(self.canvas, body, (int(cx), int(cy)), r)
-            pygame.draw.circle(self.canvas, shade(u.dark, 0.9), (int(cx), int(cy)), r, 3)
-            self.draw_icon(u.type.icon, cx, cy, (238, 233, 218) if not u.acted else (170, 166, 155))
+            if sp_set is not None:
+                if u.alive:
+                    pygame.draw.ellipse(self.fx, (0, 0, 0, 90), (cx - 19, cy + 10, 38, 12))
+                    ring_col = (*C.C_PLAYER, 150) if u.side == "player" else (*C.C_ENEMY, 150)
+                    pygame.draw.ellipse(self.fx, ring_col, (int(cx - 20), int(cy + 8), 40, 15), 2)
+                    if sel is u:
+                        pygame.draw.ellipse(self.fx, (*C.C_GOLD, int(170 + 75 * pulse)),
+                                            (int(cx - 25), int(cy + 5), 50, 20), 3)
+                    if u.uid in targets:
+                        pygame.draw.ellipse(self.fx, (*C.C_ATTACK, 225),
+                                            (int(cx - 24), int(cy + 6), 48, 18), 2)
+                else:
+                    pygame.draw.ellipse(self.fx, (0, 0, 0, 55), (cx - 22, cy + 11, 44, 11))
+            else:
+                pygame.draw.ellipse(self.fx, (0, 0, 0, 80), (cx - 17, cy + 12, 34, 12))
+                if sel is u:
+                    pygame.draw.circle(self.fx, (*C.C_GOLD, int(150 + 80 * pulse)), (int(cx), int(cy)), 26, 3)
+                if u.uid in targets:
+                    pygame.draw.circle(self.fx, (*C.C_ATTACK, 220), (int(cx), int(cy)), 24, 2)
+        self.canvas.blit(self.fx, (0, 0))
+
+        # Сами бойцы и их индикаторы
+        for u in ordered:
+            sp_set = self.sprites.get(u.type.sprite)
+            if not u.alive and sp_set is None:
+                continue
+            cx, cy = center(u.pos)
+            cx += u.offset[0]
+            cy += u.offset[1]
+
+            if sp_set is not None:
+                _, _, frame = sp_set.select_frame(u, battle, now_sec)
+                surf, ax, ay = frame.surface(
+                    u.facing,
+                    acted=(u.alive and u.acted),
+                    flashing=(u.alive and u.flash > 0),
+                )
+                bx_spr = int(round(cx - ax))
+                by_spr = int(round(cy + sp_set.foot_offset_y - ay))
+                self.canvas.blit(surf, (bx_spr, by_spr))
+                if not u.alive:
+                    continue
+                top_y = min(by_spr - 8, cy - 38)
+            else:
+                r = 20
+                body = u.color if not u.acted else shade(u.color, 0.62)
+                if u.flash > 0:
+                    k = u.flash / 0.35
+                    body = tuple(int(lerp(body[i], 255, k * 0.8)) for i in range(3))
+                pygame.draw.circle(self.canvas, body, (int(cx), int(cy)), r)
+                pygame.draw.circle(self.canvas, shade(u.dark, 0.9), (int(cx), int(cy)), r, 3)
+                self.draw_icon(u.type.icon, cx, cy, (238, 233, 218) if not u.acted else (170, 166, 155))
+                top_y = cy - r - 12
 
             # здоровье
             bw, bh = 44, 6
-            bx, by = cx - bw / 2, cy - r - 12
+            bx, by = cx - bw / 2, top_y
             pygame.draw.rect(self.canvas, (20, 19, 17), (bx - 1, by - 1, bw + 2, bh + 2), border_radius=3)
             pygame.draw.rect(self.canvas, (58, 55, 50), (bx, by, bw, bh), border_radius=2)
             pygame.draw.rect(self.canvas, hp_color(u.hp_frac), (bx, by, bw * u.hp_frac, bh), border_radius=2)
 
-            # значок боевого духа (справа сверху от фишки)
+            # значок боевого духа
             if u.morale != 0:
                 mc = morale_color(u.morale)
-                mx, my = int(cx + 17), int(cy - 12)
+                mx, my = int(cx + 24), int(top_y + 3)
                 pygame.draw.circle(self.canvas, (22, 20, 18), (mx, my), 7)
                 pygame.draw.circle(self.canvas, mc, (mx, my), 6)
                 if u.morale == -3:
-                    # белый флаг бегства
                     pygame.draw.line(self.canvas, (25, 25, 25), (mx - 2, my - 4), (mx - 2, my + 4), 2)
                     pygame.draw.polygon(self.canvas, (25, 25, 25), [(mx - 1, my - 4), (mx + 4, my - 2), (mx - 1, my)])
                 elif u.morale >= 1:
-                    # шеврон воодушевления
                     pygame.draw.lines(self.canvas, (25, 25, 25), False,
                                       [(mx - 3, my + 2), (mx, my - 2), (mx + 3, my + 2)], 2)
                 else:
-                    # восклицательный знак тревоги/паники
                     pygame.draw.line(self.canvas, (25, 25, 25), (mx, my - 3), (mx, my + 1), 2)
                     pygame.draw.circle(self.canvas, (25, 25, 25), (mx, my + 3), 1)
 
             if u.defending:
-                pygame.draw.circle(self.canvas, C.C_MOVE, (int(cx + 16), int(cy + 14)), 7)
-                pygame.draw.circle(self.canvas, (20, 30, 45), (int(cx + 16), int(cy + 14)), 7, 2)
+                pygame.draw.circle(self.canvas, C.C_MOVE, (int(cx + 17), int(cy + 14)), 7)
+                pygame.draw.circle(self.canvas, (20, 30, 45), (int(cx + 17), int(cy + 14)), 7, 2)
             if u.acted:
-                pygame.draw.circle(self.canvas, (60, 58, 54), (int(cx - 16), int(cy + 14)), 6)
-                pygame.draw.line(self.canvas, (150, 148, 140), (cx - 19, cy + 14), (cx - 13, cy + 14), 2)
+                pygame.draw.circle(self.canvas, (60, 58, 54), (int(cx - 17), int(cy + 14)), 6)
+                pygame.draw.line(self.canvas, (150, 148, 140), (cx - 20, cy + 14), (cx - 14, cy + 14), 2)
 
-            if sel is u:
-                pygame.draw.circle(self.fx, (*C.C_GOLD, int(150 + 80 * pulse)), (int(cx), int(cy)), r + 6, 3)
-            if u.uid in targets:
-                pygame.draw.circle(self.fx, (*C.C_ATTACK, 220), (int(cx), int(cy)), r + 4, 2)
             if hover_hex == u.pos:
                 tag = f"{u.name} · {morale.label(u.morale)}" if u.morale != 0 else u.name
                 img = self.font(18, True).render(tag, True, C.C_TEXT)
-                box = img.get_rect(center=(int(cx), int(cy - r - 26)))
+                box = img.get_rect(center=(int(cx), int(top_y - 14)))
                 pygame.draw.rect(self.canvas, (18, 17, 15), box.inflate(10, 4), border_radius=4)
                 pygame.draw.rect(self.canvas, shade(u.color, 1.2), box.inflate(10, 4), 1, border_radius=4)
                 self.canvas.blit(img, box)
@@ -272,6 +319,7 @@ class Renderer:
             pygame.draw.line(self.canvas, (235, 225, 200),
                              (x - 9 * math.cos(ang), y - 9 * math.sin(ang)),
                              (x + 9 * math.cos(ang), y + 9 * math.sin(ang)), 3)
+
 
     def draw_icon(self, kind, cx, cy, col):
         c = self.canvas

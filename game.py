@@ -45,7 +45,7 @@ class MoveAnim:
         ax, ay = center(self.path[self.idx - 1])
         bx, by = center(self.path[self.idx])
         self.unit.offset = ((bx - ax) * self.t, (by - ay) * self.t)
-        if abs(bx - ax) > 1:
+        if abs(bx - ax) > 0.1:
             self.unit.facing = 1 if bx > ax else -1
         return False
 
@@ -215,7 +215,8 @@ class Battle:
                 self.stats["taken"] += res.damage
             if res.killed:
                 self.emit("death")
-                self.corpses.append((from_hex, mover.side, mover.name))
+                if mover.type.sprite is None:
+                    self.corpses.append((from_hex, mover.side, mover.name))
                 self.pop_text(from_hex, "погиб", (210, 90, 80), 20)
                 if mover.side == "enemy":
                     self.stats["kills"] += 1
@@ -344,7 +345,8 @@ class Battle:
             self.stats["taken"] += res.damage
         if res.killed:
             self.emit("death")
-            self.corpses.append((dfn.pos, dfn.side, dfn.name))
+            if dfn.type.sprite is None:
+                self.corpses.append((dfn.pos, dfn.side, dfn.name))
             self.pop_text(dfn.pos, "погиб", (210, 90, 80), 20)
             if dfn.side == "enemy":
                 self.stats["kills"] += 1
@@ -438,7 +440,7 @@ class Battle:
             if u.flash > 0:
                 u.flash = max(0.0, u.flash - dt)
             if not u.alive and u.death_t < 1.0:
-                u.death_t = min(1.0, u.death_t + dt * 2.5)
+                u.death_t = min(1.0, u.death_t + dt * 1.4)
         if self.shake > 0:
             self.shake = max(0.0, self.shake - dt)
 
