@@ -32,14 +32,14 @@ class MoveAnim:
         while self.t >= 1.0 and self.idx < len(self.path):
             prev_hex = self.path[self.idx - 1]
             if battle.trigger_zoc_opportunity(self.unit, prev_hex):
-                self.unit.pos = prev_hex
+                self.unit.pos = battle.resolve_stop_hex(self.unit, self.path, self.idx - 1)
                 self.unit.offset = (0.0, 0.0)
                 return True
             self.unit.pos = self.path[self.idx]
             self.idx += 1
             self.t -= 1.0
         if self.idx >= len(self.path):
-            self.unit.pos = self.path[-1]
+            self.unit.pos = battle.resolve_stop_hex(self.unit, self.path, len(self.path) - 1)
             self.unit.offset = (0.0, 0.0)
             return True
         ax, ay = center(self.path[self.idx - 1])
@@ -145,6 +145,18 @@ class Battle:
 
     def unit_at(self, h) -> Unit | None:
         return next((u for u in self.units if u.alive and u.pos == h), None)
+
+    def resolve_stop_hex(self, unit: Unit, path: list, stop_idx: int):
+        """Ближайший свободный гекс на пройденном участке пути (не допускает наложения бойцов)."""
+        if not path:
+            return unit.pos
+        hi = max(0, min(stop_idx, len(path) - 1))
+        for i in range(hi, -1, -1):
+            h = path[i]
+            occ = self.unit_at(h)
+            if occ is None or occ is unit:
+                return h
+        return path[0]
 
     def pass_blocked(self, unit: Unit) -> set:
         return {u.pos for u in self.units if u.alive and u.side != unit.side}
@@ -284,6 +296,9 @@ class Battle:
 
     def do_move(self, unit: Unit, path: list):
         if len(path) < 2 or not unit.can_move:
+            return
+        occ = self.unit_at(path[-1])
+        if occ is not None and occ is not unit:
             return
         unit.moved = True
         unit.defending = False

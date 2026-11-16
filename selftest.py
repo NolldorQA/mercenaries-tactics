@@ -133,6 +133,34 @@ def test_rules():
         return bb.result, bb.stats["rounds"], bb.stats["kills"], bb.stats["losses"]
     check("одинаковый сид -> одинаковый бой", run(11) == run(11))
 
+    # Регрессия: перехват при отступлении сквозь союзника не допускает наложения юнитов
+    b_ov = Battle(seed=9)
+    for h in [(4, 5), (5, 5), (6, 5), (5, 4)]:
+        b_ov.map.terrain[h] = "plain"
+    p_retreat = b_ov.alive("player")[0]
+    p_ally = b_ov.alive("player")[1]
+    e_guard = b_ov.alive("enemy")[0]
+    for u in b_ov.units:
+        if u not in (p_retreat, p_ally, e_guard):
+            u.alive = False
+    p_retreat.pos = (4, 5)
+    p_ally.pos = (5, 5)
+    e_guard.pos = (5, 4)
+    from game import MoveAnim
+    p_retreat.moved = True
+    b_ov.anim = MoveAnim(p_retreat, [(4, 5), (5, 5), (6, 5)], idx=2, t=1.0)
+    orig_resolve = combat.resolve_zoc
+    try:
+        combat.resolve_zoc = lambda att, dfn, btl, rng: combat.AttackResult(
+            hit=True, crit=False, damage=1, killed=False, chance=95, roll=1
+        )
+        done = b_ov.anim.update(0.0, b_ov)
+    finally:
+        combat.resolve_zoc = orig_resolve
+    check("перехват сквозь союзника откатывает на свободный гекс", done and p_retreat.pos == (4, 5))
+    alive_positions = [u.pos for u in b_ov.units if u.alive]
+    check("после перехвата нет двух юнитов на одном гексе", len(alive_positions) == len(set(alive_positions)))
+
 
 def test_morale():
     print("Боевой дух:")
@@ -316,6 +344,56 @@ def test_sprites():
     check("атлас ветерана (veteran) загружается через SpriteBank", veteran_set is not None)
     check("у спрайта veteran есть все 4 анимации",
           all(k in veteran_set.animations for k in ("idle", "attack", "run", "death")))
+
+    arch_meta_path = os.path.join(assets_dir, "archer.json")
+    arch_sheet_path = os.path.join(assets_dir, "archer.png")
+    check("файлы атласа assets/archer.json и assets/archer.png существуют",
+          os.path.isfile(arch_meta_path) and os.path.isfile(arch_sheet_path))
+
+    with open(arch_meta_path, "r", encoding="utf-8") as f:
+        arch_meta = json.load(f)
+    arch_anims = arch_meta.get("animations", {})
+    check("в метаданных archer есть idle (4), attack (6), run (6), death (6)",
+          len(arch_anims.get("idle", {}).get("frames", [])) == 4
+          and len(arch_anims.get("attack", {}).get("frames", [])) == 6
+          and len(arch_anims.get("run", {}).get("frames", [])) == 6
+          and len(arch_anims.get("death", {}).get("frames", [])) == 6)
+
+    archer_set = bank.get("archer")
+    check("атлас лучника (archer) загружается через SpriteBank", archer_set is not None)
+    check("у спрайта archer есть все 4 анимации",
+          all(k in archer_set.animations for k in ("idle", "attack", "run", "death")))
+
+    archer_unit = next((u for u in b.alive("player") if u.type.key == "archer"), None)
+    check("лучник отряда использует спрайт archer",
+          archer_unit is not None and archer_unit.type.sprite == "archer")
+    a_anim, _, _ = archer_set.select_frame(archer_unit, b, 0.2)
+    check("у лучника в покое выбирается анимация idle", a_anim == "idle")
+
+    bandit_meta_path = os.path.join(assets_dir, "bandit.json")
+    bandit_sheet_path = os.path.join(assets_dir, "bandit.png")
+    check("файлы атласа assets/bandit.json и assets/bandit.png существуют",
+          os.path.isfile(bandit_meta_path) and os.path.isfile(bandit_sheet_path))
+
+    with open(bandit_meta_path, "r", encoding="utf-8") as f:
+        bandit_meta = json.load(f)
+    bandit_anims = bandit_meta.get("animations", {})
+    check("в метаданных bandit есть idle (4), attack (5), run (6), death (6)",
+          len(bandit_anims.get("idle", {}).get("frames", [])) == 4
+          and len(bandit_anims.get("attack", {}).get("frames", [])) == 5
+          and len(bandit_anims.get("run", {}).get("frames", [])) == 6
+          and len(bandit_anims.get("death", {}).get("frames", [])) == 6)
+
+    bandit_set = bank.get("bandit")
+    check("атлас бандита (bandit) загружается через SpriteBank", bandit_set is not None)
+    check("у спрайта bandit есть все 4 анимации",
+          all(k in bandit_set.animations for k in ("idle", "attack", "run", "death")))
+
+    bandit_unit = next((u for u in b.alive("enemy") if u.type.key == "bandit"), None)
+    check("бандиты вражеского отряда используют спрайт bandit и смотрят влево",
+          bandit_unit is not None and bandit_unit.type.sprite == "bandit" and bandit_unit.facing == -1)
+    bd_anim, _, _ = bandit_set.select_frame(bandit_unit, b, 0.2)
+    check("у бандита в покое выбирается анимация idle", bd_anim == "idle")
 
     veteran_unit = next((u for u in b.alive("player") if u.type.key == "veteran"), None)
     check("ветеран отряда использует спрайт veteran",
