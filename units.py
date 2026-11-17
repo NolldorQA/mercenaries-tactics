@@ -48,7 +48,8 @@ TYPES: dict[str, UnitType] = {
     "thug": UnitType("thug", "Головорез", 47, 65, 15, (17, 28), 4, 1, "cleaver", resolve=58,
                      desc="Крепкий melee, ищет раненых."),
     "poacher": UnitType("poacher", "Браконьер", 32, 60, 5, (13, 21), 4, 3, "bow", resolve=45,
-                        desc="Стреляет издалека, вблизи хилый."),
+                        desc="Стреляет издалека, вблизи хилый.",
+                        sprite="poacher"),
     "chief": UnitType("chief", "Вожак", 61, 66, 22, (20, 31), 3, 1, "crown", resolve=82,
                       desc="Босс банды. Удерживает сброд от бегства, пока жив."),
 }

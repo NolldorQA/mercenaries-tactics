@@ -400,7 +400,30 @@ def test_sprites():
           veteran_unit is not None and veteran_unit.type.sprite == "veteran")
     v_anim, _, _ = veteran_set.select_frame(veteran_unit, b, 0.2)
     check("у ветерана в покое выбирается анимация idle", v_anim == "idle")
+    poacher_meta_path = os.path.join(assets_dir, "poacher.json")
+    poacher_sheet_path = os.path.join(assets_dir, "poacher.png")
+    check("файлы атласа assets/poacher.json и assets/poacher.png существуют",
+          os.path.isfile(poacher_meta_path) and os.path.isfile(poacher_sheet_path))
 
+    with open(poacher_meta_path, "r", encoding="utf-8") as f:
+        poacher_meta = json.load(f)
+    poacher_anims = poacher_meta.get("animations", {})
+    check("в метаданных poacher есть idle (4), attack (6), run (6), death (6)",
+          len(poacher_anims.get("idle", {}).get("frames", [])) == 4
+          and len(poacher_anims.get("attack", {}).get("frames", [])) == 6
+          and len(poacher_anims.get("run", {}).get("frames", [])) == 6
+          and len(poacher_anims.get("death", {}).get("frames", [])) == 6)
+
+    poacher_set = bank.get("poacher")
+    check("атлас браконьера (poacher) загружается через SpriteBank", poacher_set is not None)
+    check("у спрайта poacher есть все 4 анимации",
+          all(k in poacher_set.animations for k in ("idle", "attack", "run", "death")))
+
+    poacher_unit = next((u for u in b.alive("enemy") if u.type.key == "poacher"), None)
+    check("браконьер вражеского отряда использует спрайт poacher и смотрит влево",
+          poacher_unit is not None and poacher_unit.type.sprite == "poacher" and poacher_unit.facing == -1)
+    p_anim, _, _ = poacher_set.select_frame(poacher_unit, b, 0.2)
+    check("у браконьера в покое выбирается анимация idle", p_anim == "idle")
     shield = next((u for u in b.alive("player") if u.type.key == "shield"), None)
     enemy = b.alive("enemy")[0]
     recruit_unit = next((u for u in b.alive("player") if u.type.key == "recruit"), None)
