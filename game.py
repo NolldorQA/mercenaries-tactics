@@ -13,7 +13,7 @@ import ai
 from appearance import default_look
 import combat
 import config as C
-from hexmap import Hex, HexMap, center, distance
+from hexmap import Hex, HexMap, center, distance, neighbors
 import units as U
 from units import Unit, make_side
 
@@ -26,10 +26,25 @@ class MoveAnim:
     idx: int = 1
     t: float = 0.0
     step: float = C.ANIM_MOVE_STEP
+    checked_idx: int = 0
 
     def update(self, dt: float, battle) -> bool:
         self.t += dt / self.step
-        while self.t >= 1.0 and self.idx < len(self.path):
+        while self.idx < len(self.path):
+            # Проверяем перехват один раз перед началом каждого шага, включая большой dt.
+            if self.checked_idx != self.idx:
+                self.checked_idx = self.idx
+                stop = battle.free_stop(self.unit, self.path[:self.idx])
+                if battle.trigger_zoc(self.unit, stop):
+                    self.unit.pos = stop
+                    self.unit.offset = (0.0, 0.0)
+                    if battle.script and battle.result is None:
+                        # Убитый актёр не должен передать свой сценарий следующему бойцу.
+                        battle.script = (ai.plan(self.unit, battle) + [("pause", C.AI_PAUSE)]
+                                         if self.unit.alive else [])
+                    return True
+            if self.t < 1:
+                break
             self.unit.pos = self.path[self.idx]
             self.idx += 1
             self.t -= 1.0
@@ -60,6 +75,8 @@ class AttackAnim:
         if not self.applied and self.t >= self.impact_t:
             self.applied = True
             battle._apply_attack(self.att, self.dfn)
+        # Направление обновляется и для выстрела.
+        self.att.facing = 1 if center(self.dfn.pos)[0] >= center(self.att.pos)[0] else -1
         if not self.projectile:
             # замах-выпад в сторону цели и возврат
             ax, ay = center(self.att.pos)
@@ -111,6 +128,8 @@ class Battle:
         self.phase = "player"          # player | enemy | over
         self.result: str | None = None  # win | lose
         self.selected: Unit | None = None
+        self.log_seq = 0
+        self.visual_time = 0.0
         self.log: list[tuple[str, tuple]] = []
         self.effects: list[Effect] = []
         self.corpses: list[tuple] = []
@@ -155,13 +174,46 @@ class Battle:
         if not unit.can_move:
             return {unit.pos: 0}
         return self.map.reachable(unit.pos, unit.type.move,
-                                  self.pass_blocked(unit), self.end_blocked(unit))
+                                  self.pass_blocked(unit), self.end_blocked(unit), self.enemy_zoc_hexes(unit.side))
 
     def targets_for(self, unit: Unit) -> list[Unit]:
         if not unit.can_act:
             return []
         return [e for e in self.units
-                if e.alive and e.side != unit.side and combat.in_range(unit, e)]
+                if e.alive and e.side != unit.side and combat.in_range(unit, e, self)]
+
+    def enemy_zoc_hexes(self, side: str) -> set[Hex]:
+        return {h for u in self.units if u.alive and u.side != side and not u.ranged
+                for h in neighbors(u.pos)}
+
+    def zoc_holders_at(self, h: Hex, side: str) -> list[Unit]:
+        return [u for u in self.units if u.alive and u.side != side and not u.ranged
+                and distance(u.pos, h) == 1]
+
+    def find_path(self, unit: Unit, goal: Hex) -> list[Hex]:
+        return self.map.path(unit.pos, goal, unit.type.move, self.pass_blocked(unit),
+                             self.enemy_zoc_hexes(unit.side))
+
+    def free_stop(self, unit: Unit, traversed: list[Hex]) -> Hex:
+        # Союзника разрешено пройти, но при перехвате откатываемся к свободной клетке.
+        occupied = self.end_blocked(unit)
+        return next(h for h in reversed(traversed) if h not in occupied)
+
+    def trigger_zoc(self, mover: Unit, stop_hex: Hex) -> bool:
+        """Свободные удары врагов с текущего гекса; не расходуют их ход."""
+        stopped = False
+        for attacker in self.zoc_holders_at(mover.pos, mover.side):
+            if not mover.alive:
+                break
+            attacker.reaction_t = C.ANIM_ATTACK
+            attacker.facing = 1 if center(mover.pos)[0] >= center(attacker.pos)[0] else -1
+            # Расчёт укрытия и окружения — в атакуемой клетке, труп — на свободной.
+            res = combat.resolve(attacker, mover, self, self.rng, C.ZOC_HIT_BONUS)
+            self._report_attack(attacker, mover, res, reaction=True, stop_hex=stop_hex)
+            stopped |= res.hit
+        if stopped:
+            self._maybe_auto_end()
+        return stopped
 
     @property
     def busy(self) -> bool:
@@ -177,6 +229,7 @@ class Battle:
             self.on_event(name, **kw)
 
     def add_log(self, text: str, color: tuple = C.C_TEXT):
+        self.log_seq += 1
         self.log.append((text, color))
         if len(self.log) > 120:
             del self.log[:-120]
@@ -216,17 +269,18 @@ class Battle:
             return False
         blocked = self.pass_blocked(unit)
         cost = 0
+        zoc = self.enemy_zoc_hexes(unit.side)
         for previous, h in zip(path, path[1:]):
             if not self.map.passable(h) or h in blocked or distance(previous, h) != 1:
                 return False
-            cost += self.map.at(h).move_cost
+            cost += self.map.step_cost(previous, h, zoc)
             if cost > unit.type.move:
                 return False
         return True
 
     def can_attack(self, att: Unit, dfn: Unit) -> bool:
         return (self._can_command(att) and att.can_act and dfn in self.units
-                and dfn.alive and dfn.side != att.side and combat.in_range(att, dfn))
+                and dfn.alive and dfn.side != att.side and combat.in_range(att, dfn, self))
 
     def can_defend(self, unit: Unit) -> bool:
         return self._can_command(unit) and unit.can_act
@@ -267,17 +321,21 @@ class Battle:
         if not att.alive or not dfn.alive:
             return
         res = combat.resolve(att, dfn, self, self.rng)
-        verb = "стреляет в" if att.ranged else "бьёт"
+        self._report_attack(att, dfn, res)
+
+    def _report_attack(self, att, dfn, res, reaction=False, stop_hex=None):
+        verb = "перехватывает" if reaction else "стреляет в" if att.ranged else "бьёт"
         who = f"{att.name} ({att.type.name})"
         if not res.hit:
             self.emit("miss")
             self.pop_text(dfn.pos, "промах", (190, 190, 180), 18)
             self.add_log(f"{who} {verb} {dfn.name}: промах ({res.chance}%).", C.C_MUTED)
-            self._maybe_auto_end()
+            if not reaction:
+                self._maybe_auto_end()
             return
         self.emit("crit" if res.crit else "hit")
         color = C.C_GOLD if res.crit else (240, 210, 190)
-        self.pop_text(dfn.pos, f"-{res.damage}" + (" КРИТ" if res.crit else ""), color,
+        self.pop_text(dfn.pos, ("ПЕРЕХВАТ " if reaction else "") + f"-{res.damage}" + (" КРИТ" if res.crit else ""), color,
                       26 if res.crit else 22)
         self.shake = 0.22 if res.crit else 0.10
         side_color = C.C_PLAYER if att.side == "player" else C.C_ENEMY
@@ -289,6 +347,8 @@ class Battle:
             self.stats["taken"] += res.damage
         if res.killed:
             self.emit("death")
+            if stop_hex is not None:
+                dfn.pos = stop_hex
             self.corpses.append((dfn.pos, dfn.side, dfn.name))
             self.pop_text(dfn.pos, "погиб", (210, 90, 80), 20)
             if dfn.side == "enemy":
@@ -300,7 +360,8 @@ class Battle:
             if self.selected is dfn:
                 self.selected = None
             self.check_end()
-        self._maybe_auto_end()
+        if not reaction:
+            self._maybe_auto_end()
 
     def _maybe_auto_end(self):
         if self.phase == "player" and not self.auto_player and self.result is None:
@@ -357,14 +418,16 @@ class Battle:
     # --- главный тик --------------------------------------------------------
     def update(self, dt: float):
         dt *= self.speed
+        self.visual_time = (self.visual_time + dt) % 3600
         for e in self.effects:
             e.update(dt)
         self.effects = [e for e in self.effects if e.ttl > 0]
         for u in self.units:
+            u.reaction_t = max(0.0, u.reaction_t - dt)
             if u.flash > 0:
                 u.flash = max(0.0, u.flash - dt)
             if not u.alive and u.death_t < 1.0:
-                u.death_t = min(1.0, u.death_t + dt * 2.5)
+                u.death_t = min(1.0, u.death_t + dt / C.ANIM_DEATH)
         if self.shake > 0:
             self.shake = max(0.0, self.shake - dt)
 
@@ -405,7 +468,7 @@ class Battle:
         elif kind == "attack":
             unit = self._current_actor()
             if unit and not self.do_attack(unit, arg):
-                self.do_defend(unit)
+                self.script = ai.plan(unit, self) + [("pause", C.AI_PAUSE)]
         elif kind == "defend":
             unit = self._current_actor()
             if unit:
@@ -432,15 +495,16 @@ class Battle:
         if target and target.side == "enemy":
             if not sel.can_act:
                 self.pop_text(sel.pos, "уже походил", C.C_MUTED, 18)
-            elif combat.in_range(sel, target):
+            elif combat.in_range(sel, target, self):
                 self.do_attack(sel, target)
             else:
-                self.pop_text(h, "не достать", C.C_MUTED, 18)
+                blocked = sel.ranged and distance(sel.pos, target.pos) <= combat.attack_range(sel, self)
+                self.pop_text(h, "скала мешает" if blocked else "не достать", C.C_MUTED, 18)
             return
         if sel.can_move:
             reach = self.reachable_for(sel)
             if h in reach and h != sel.pos:
-                path = self.map.path(sel.pos, h, sel.type.move, self.pass_blocked(sel))
+                path = self.find_path(sel, h)
                 if path and self.unit_at(path[-1]) is None:
                     self.do_move(sel, path)
             elif h != sel.pos:

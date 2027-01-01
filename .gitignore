@@ -10,6 +10,7 @@ env/
 !screenshots/menu.png
 !screenshots/workshop.png
 !screenshots/models-battle.png
+!screenshots/fighter-animation.gif
 .pytest_cache/
 .deps/
 .DS_Store

@@ -13,9 +13,12 @@ from hexmap import distance
 from units import Unit
 
 
-def modifiers(att: Unit, dfn: Unit, battle) -> list[tuple[str, int]]:
+def modifiers(att: Unit, dfn: Unit, battle, zoc_bonus: int = 0) -> list[tuple[str, int]]:
     """Список (название, вклад в шанс попадания) — показывается в панели."""
     mods: list[tuple[str, int]] = [("Атака " + att.type.name, att.type.hit)]
+
+    if zoc_bonus:
+        mods.append(("Перехват (ZoC)", zoc_bonus))
 
     atk_terrain = battle.map.at(att.pos)
     if atk_terrain.atk_bonus:
@@ -41,13 +44,32 @@ def modifiers(att: Unit, dfn: Unit, battle) -> list[tuple[str, int]]:
     return mods
 
 
-def hit_chance(att: Unit, dfn: Unit, battle) -> int:
-    total = sum(v for _, v in modifiers(att, dfn, battle))
+def hit_chance(att: Unit, dfn: Unit, battle, zoc_bonus: int = 0) -> int:
+    total = sum(v for _, v in modifiers(att, dfn, battle, zoc_bonus))
     return max(C.HIT_MIN, min(C.HIT_MAX, total))
 
 
-def in_range(att: Unit, dfn: Unit) -> bool:
-    return distance(att.pos, dfn.pos) <= att.type.rng
+def attack_range(att: Unit, battle=None, pos=None) -> int:
+    """Эффективная дальность атаки (стрелок на холме получает +1 гекс, до 4)."""
+    rng = att.type.rng
+    if att.ranged and battle is not None:
+        p = att.pos if pos is None else pos
+        if battle.map.at(p).key == "hill":
+            rng += C.HILL_RANGE_BONUS
+    return rng
+
+
+def can_attack_from(att: Unit, from_pos, target_pos, battle=None) -> bool:
+    """Проверка дистанции и отсутствия скал на линии выстрела."""
+    if distance(from_pos, target_pos) > attack_range(att, battle, pos=from_pos):
+        return False
+    if att.ranged and battle is not None:
+        return battle.map.has_line_of_sight(from_pos, target_pos)
+    return True
+
+
+def in_range(att: Unit, dfn: Unit, battle=None) -> bool:
+    return can_attack_from(att, att.pos, dfn.pos, battle=battle)
 
 
 def avg_damage(att: Unit) -> float:
@@ -65,8 +87,8 @@ class AttackResult:
     killed: bool
 
 
-def resolve(att: Unit, dfn: Unit, battle, rng: random.Random) -> AttackResult:
-    chance = hit_chance(att, dfn, battle)
+def resolve(att: Unit, dfn: Unit, battle, rng: random.Random, zoc_bonus: int = 0) -> AttackResult:
+    chance = hit_chance(att, dfn, battle, zoc_bonus)
     roll = rng.randint(1, 100)
     hit = roll <= chance
     crit = hit and roll <= C.CRIT_ROLL
