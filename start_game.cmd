@@ -4,6 +4,8 @@ pushd "%~dp0"
 if errorlevel 1 goto path_error
 title Mercenaries Tactics
 set "PYGAME_HIDE_SUPPORT_PROMPT=1"
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 set "VENV_PY=.venv\Scripts\python.exe"
 set "REINSTALL="
 
