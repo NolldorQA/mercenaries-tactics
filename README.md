@@ -8,14 +8,45 @@ Python + pygame, **без внешних ассетов** — вся графи�
 
 ## Запуск
 
-Требуется Python **3.10+**. На Windows можно запустить `start_game.cmd` двойным щелчком.
+Требуется Python **3.10+**. На Windows запусти `start_game.cmd` двойным щелчком:
+он создаст `.venv`, установит зависимости при необходимости и откроет игру.
+В терминале можно передавать обычные аргументы игры, например
+`start_game.cmd --seed 42`. Для принудительного пересоздания окружения
+запусти отдельно `start_game.cmd --reinstall`.
+
+Если Windows-скрипт не запускается, в PowerShell из папки репозитория можно
+запустить игру без него:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py
+```
+
+Для Linux/macOS:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 python main.py
 ```
+
+### Обновление игры на Windows
+
+После слияния изменений в `main` в папке клонированного репозитория:
+
+```powershell
+git switch main
+git pull --ff-only origin main
+.\start_game.cmd
+```
+
+Скрипт запуска хранится в ASCII с окончаниями CRLF, проверка версии Python
+вынесена в `tools/check_python.py` (без сложного выражения в командной строке CMD).
+При ошибке скрипт показывает причину и возвращает ненулевой код. GitHub Actions
+проверяет запуск через настоящий Windows CMD, в том числе из ZIP-подобного
+архива, из другой рабочей папки и из пути с пробелами.
 
 Полезные флаги:
 
@@ -172,7 +203,7 @@ python main.py --headless --auto --mute --seed 42 --frames 10 --shot battle.png
 Тесты pytest покрывают отказы без изменения состояния, правила хода и стойки,
 промах, здоровье, расстановку, инварианты авто-боёв, переходы меню и реальный
 headless-рендер Pygame. Workflow GitHub Actions выполняет те же проверки на
-Python 3.10 и 3.12 при pull request в `main` и push в `main`/`refactor/**`.
+Python 3.10 и 3.12, а также отдельный smoke-тест Windows CMD при pull request в `main` и push в `main`/`refactor/**`.
 Обязательное прохождение проверок перед merge можно включить в правилах ветки GitHub.
 
 Следующий архитектурный шаг — отделить изменение игрового состояния от анимаций
