@@ -14,6 +14,7 @@ import combat
 import config as C
 from hexmap import TERRAINS, center, corners, distance
 from units import Unit
+from model_render import sprite
 
 
 def lerp(a, b, t):
@@ -169,26 +170,32 @@ class Renderer:
     def draw_units(self, battle, hover_hex):
         sel = battle.selected
         targets = {u.uid for u in battle.targets_for(sel)} if (sel and battle.player_turn) else set()
-        pulse = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() * 0.006)
         for u in sorted(battle.units, key=lambda x: (x.pos[1], x.pos[0])):
             if not u.alive:
                 continue
             cx, cy = center(u.pos)
             cx += u.offset[0]
             cy += u.offset[1]
-            r = 20
-            pygame.draw.ellipse(self.fx, (0, 0, 0, 80), (cx - 17, cy + 12, 34, 12))
-            body = u.color if not u.acted else shade(u.color, 0.62)
-            if u.flash > 0:
-                k = u.flash / 0.35
-                body = tuple(int(lerp(body[i], 255, k * 0.8)) for i in range(3))
-            pygame.draw.circle(self.canvas, body, (int(cx), int(cy)), r)
-            pygame.draw.circle(self.canvas, shade(u.dark, 0.9), (int(cx), int(cy)), r, 3)
-            self.draw_icon(u.type.icon, cx, cy, (238, 233, 218) if not u.acted else (170, 166, 155))
+            ground = (cx - 23, cy + 7, 46, 20)
+            pygame.draw.ellipse(self.canvas, u.dark, ground)
+            pygame.draw.ellipse(self.canvas, u.color, ground, 2)
+            if sel is u:
+                pygame.draw.ellipse(self.canvas, C.C_GOLD, (cx-27, cy+3, 54, 28), 3)
+            if u.uid in targets:
+                pygame.draw.ellipse(self.canvas, C.C_ATTACK, (cx-26, cy+4, 52, 26), 2)
+            model = sprite(u.look, u.color, 64, u.facing < 0)
+            if u.acted or u.flash > 0:
+                model = model.copy()
+                if u.acted:
+                    model.fill((178, 178, 178, 255), special_flags=pygame.BLEND_RGBA_MULT)
+                if u.flash > 0:
+                    glow = int(100 * min(1, u.flash / .35))
+                    model.fill((glow, glow, glow, 0), special_flags=pygame.BLEND_RGBA_ADD)
+            self.canvas.blit(model, model.get_rect(midbottom=(round(cx), round(cy + 22))))
 
             # здоровье
             bw, bh = 44, 6
-            bx, by = cx - bw / 2, cy - r - 12
+            bx, by = cx - bw / 2, cy - 45
             pygame.draw.rect(self.canvas, (20, 19, 17), (bx - 1, by - 1, bw + 2, bh + 2), border_radius=3)
             pygame.draw.rect(self.canvas, (58, 55, 50), (bx, by, bw, bh), border_radius=2)
             pygame.draw.rect(self.canvas, hp_color(u.hp_frac), (bx, by, bw * u.hp_frac, bh), border_radius=2)
@@ -200,13 +207,9 @@ class Renderer:
                 pygame.draw.circle(self.canvas, (60, 58, 54), (int(cx - 16), int(cy + 14)), 6)
                 pygame.draw.line(self.canvas, (150, 148, 140), (cx - 19, cy + 14), (cx - 13, cy + 14), 2)
 
-            if sel is u:
-                pygame.draw.circle(self.fx, (*C.C_GOLD, int(150 + 80 * pulse)), (int(cx), int(cy)), r + 6, 3)
-            if u.uid in targets:
-                pygame.draw.circle(self.fx, (*C.C_ATTACK, 220), (int(cx), int(cy)), r + 4, 2)
             if hover_hex == u.pos:
                 img = self.font(18, True).render(u.name, True, C.C_TEXT)
-                box = img.get_rect(center=(int(cx), int(cy - r - 26)))
+                box = img.get_rect(center=(int(cx), int(cy - 58)))
                 pygame.draw.rect(self.canvas, (18, 17, 15), box.inflate(10, 4), border_radius=4)
                 pygame.draw.rect(self.canvas, shade(u.color, 1.2), box.inflate(10, 4), 1, border_radius=4)
                 self.canvas.blit(img, box)

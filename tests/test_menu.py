@@ -87,10 +87,14 @@ def test_headless_menu_demo_click_and_rules(monkeypatch):
         created.append(battle)
         return battle
 
+    def item_center(action):
+        x, y, w, h = next(i.rect for i in ITEMS if i.action == action)
+        return x + w // 2, y + h // 2
+
     batches = [
-        [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(120, 470))],  # правила
+        [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=item_center("help"))],  # правила
         [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)],  # закрыть
-        [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(120, 400))],  # демо
+        [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=item_center("demo"))],  # демо
         [pygame.event.Event(pygame.QUIT)],
     ]
     monkeypatch.setattr(game, "Battle", factory)

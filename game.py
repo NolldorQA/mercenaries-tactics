@@ -10,6 +10,7 @@ import random
 from dataclasses import dataclass, field
 
 import ai
+from appearance import default_look
 import combat
 import config as C
 from hexmap import Hex, HexMap, center, distance
@@ -103,6 +104,8 @@ class Battle:
                                 self._spawn(len(U.PLAYER_ROSTER), left=True), self.rng, 0)
         self.units += make_side("enemy", U.ENEMY_ROSTER,
                                 self._spawn(len(U.ENEMY_ROSTER), left=False), self.rng, 100)
+        for unit in self.units:
+            unit.look = default_look(unit.uid, unit.type.key, self.seed)
 
         self.round = 1
         self.phase = "player"          # player | enemy | over
