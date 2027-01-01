@@ -20,6 +20,8 @@ from game import Battle  # noqa: E402
 
 
 def run(n: int, seed0: int = 0):
+    if n < 1:
+        raise ValueError("Число боёв должно быть положительным")
     wins, rounds, losses, kills = 0, [], [], []
     for seed in range(seed0, seed0 + n):
         b = Battle(seed=seed, auto_player=True, speed=500)
@@ -28,7 +30,7 @@ def run(n: int, seed0: int = 0):
             b.update(0.05)
             steps += 1
         if b.result is None:
-            continue
+            raise RuntimeError(f"Бой не завершился (seed={seed})")
         wins += b.result == "win"
         rounds.append(b.stats["rounds"])
         losses.append(b.stats["losses"])
@@ -53,38 +55,40 @@ def sweep(n):
         U.TYPES.update(base_types)
 
     variants = []
-    variants.append(("база 5 vs 6 (с вожаком)", lambda: None))
-    variants.append(("5 vs 5 (убрали бандита)", lambda: U.ENEMY_ROSTER.remove("bandit")))
+    variants.append(("база 5 vs 5 (с вожаком)", lambda: None))
+    variants.append(("5 vs 4 (убрали бандита)", lambda: U.ENEMY_ROSTER.remove("bandit")))
     variants.append(("5 vs 5 без вожака (2 головореза)",
                      lambda: (U.ENEMY_ROSTER.remove("chief"), U.ENEMY_ROSTER.append("thug"))))
-    variants.append(("6 братьев vs 6 бандитов", lambda: U.PLAYER_ROSTER.append("recruit")))
+    variants.append(("6 братьев vs 5 бандитов", lambda: U.PLAYER_ROSTER.append("recruit")))
 
     def weaker_chief():
         t = U.TYPES["chief"]
-        U.TYPES["chief"] = dataclasses.replace(t, hp=72, hit=66, dmg=(14, 22))
-    variants.append(("5 vs 6, вожак слабее", weaker_chief))
+        U.TYPES["chief"] = dataclasses.replace(t, hp=max(1, t.hp - 10), dmg=(14, 22))
+    variants.append(("5 vs 5, вожак слабее", weaker_chief))
 
     def buff_brothers():
         for k, dh, dhit in (("recruit", 5, 5), ("veteran", 5, 0), ("archer", 5, 0)):
             t = U.TYPES[k]
             U.TYPES[k] = dataclasses.replace(t, hp=t.hp + dh, hit=t.hit + dhit)
-    variants.append(("5 vs 6, братья крепче", buff_brothers))
+    variants.append(("5 vs 5, братья крепче", buff_brothers))
 
     def combo():
         U.ENEMY_ROSTER.remove("bandit")
         weaker_chief()
-    variants.append(("5 vs 5 + вожак слабее", combo))
+    variants.append(("5 vs 4 + вожак слабее", combo))
 
     def combo2():
         U.ENEMY_ROSTER.remove("bandit")
         buff_brothers()
-    variants.append(("5 vs 5 + братья крепче", combo2))
+    variants.append(("5 vs 4 + братья крепче", combo2))
 
-    for tag, fn in variants:
+    try:
+        for tag, fn in variants:
+            reset()
+            fn()
+            show(tag, run(n))
+    finally:
         reset()
-        fn()
-        show(tag, run(n))
-    reset()
 
 
 def main():
@@ -100,3 +104,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

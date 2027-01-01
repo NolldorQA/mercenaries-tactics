@@ -46,9 +46,9 @@ if not defined PY (
     exit /b 1
 )
 
-%PY% -c "import sys; sys.exit(0 if sys.version_info >= (3,8) else 1)" >nul 2>nul
+%PY% -c "import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)" >nul 2>nul
 if errorlevel 1 (
-    echo  [ОШИБКА] Нужен Python 3.8 или новее, найден более старый.
+    echo  [ОШИБКА] Нужен Python 3.10 или новее, найден более старый.
     %PY% -V
     echo.
     pause
@@ -179,3 +179,4 @@ if not "!RC!"=="0" (
 )
 endlocal
 exit /b 0
+

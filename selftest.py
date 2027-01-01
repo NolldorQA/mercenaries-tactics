@@ -102,6 +102,8 @@ def test_rules():
 
 
 def simulate(n: int):
+    if n < 1:
+        raise ValueError("Число боёв должно быть положительным")
     print(f"Авто-бои (ИИ за обе стороны), {n} шт.:")
     wins, rounds, losses, kills, stuck = 0, [], [], [], 0
     for seed in range(n):
@@ -138,3 +140,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
