@@ -1,0 +1,174 @@
+"""Versioned NDJSON adapter for the Godot 3D frontend.
+
+The authoritative Battle is unchanged. No Pygame, network listener, shell,
+serialization of Python objects, or arbitrary code execution is needed.
+"""
+from __future__ import annotations
+
+import json
+import math
+import sys
+from dataclasses import asdict
+
+import combat
+import config as C
+import morale
+from game import Battle, AttackAnim, MoveAnim
+from appearance import SKIN, HAIR_COLOR
+
+PROTOCOL = 1
+DT = 0.075
+
+
+def wire_int(value):
+    # Godot JSON represents numbers as doubles. Accept only integral finite
+    # values, never booleans, strings, fractions or non-finite numbers.
+    if type(value) is int:
+        return value
+    if type(value) is float and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
+class Session:
+    def __init__(self):
+        self.battle: Battle | None = None
+
+    def snapshot(self) -> dict:
+        b = self.battle
+        assert b is not None
+        units = []
+        for u in b.units:
+            units.append({
+                "uid": u.uid, "role": u.type.key, "class_name": u.type.name,
+                "name": u.name, "side": u.side, "hex": list(u.pos),
+                "hp": u.hp, "max_hp": u.max_hp, "alive": u.alive, "active": u.active,
+                "escaped": u.escaped, "moved": u.moved, "acted": u.acted,
+                "defending": u.defending, "morale": u.morale, "mood": morale.label(u.morale),
+                "leader": u.leader, "resolve": u.type.resolve, "fleeing": u.fleeing,
+                "armor": u.body_armor, "armor_max": u.loadout.body,
+                "helmet": u.head_armor, "helmet_max": u.loadout.head,
+                "move": u.loadout.move, "hit": u.loadout.hit, "defense": u.loadout.defense,
+                "damage": list(u.loadout.damage), "reach": combat.attack_range(u, b),
+                "pierce": u.loadout.pierce, "weight": u.loadout.weight,
+                "look": asdict(u.look), "skin_rgb": list(SKIN[u.look.appearance.skin][1]),
+                "hair_rgb": list(HAIR_COLOR[u.look.appearance.hair_color][1]),
+                "flash": u.flash, "death_t": u.death_t, "reaction_t": u.reaction_t,
+                "facing": u.facing,
+            })
+        animation = None
+        if isinstance(b.anim, MoveAnim):
+            a = b.anim
+            animation = {"kind":"move", "uid":a.unit.uid, "from":list(a.path[a.idx-1]),
+                         "to":list(a.path[a.idx]), "progress":max(0., min(1., a.t))}
+        elif isinstance(b.anim, AttackAnim):
+            a = b.anim
+            animation = {"kind":"attack", "uid":a.att.uid, "target":a.dfn.uid,
+                         "progress":max(0.,min(1.,a.t)), "projectile":a.projectile}
+        selected = b.selected
+        ready = b.player_turn and not b.busy and b.result is None
+        reach, targets = [], []
+        if ready and selected is not None and selected.active:
+            costs, prev = b.map.movement_field(selected.pos, selected.loadout.move,
+                                               b.pass_blocked(selected), b.enemy_zoc_hexes(selected.side))
+            if selected.can_move:
+                blocked = b.end_blocked(selected)
+                for h,cost in costs.items():
+                    if h == selected.pos or h in blocked:
+                        continue
+                    path=[h]
+                    while path[-1] != selected.pos:
+                        path.append(prev[path[-1]])
+                    reach.append({"hex":list(h),"cost":cost,"path":list(reversed(path))})
+            for e in b.targets_for(selected):
+                lo,hi=combat.damage_preview(selected,e)
+                targets.append({"uid":e.uid, "chance":combat.hit_chance(selected,e,b),
+                                "damage":[lo,hi], "hex":list(e.pos)})
+        return {
+            "protocol":PROTOCOL, "seed":b.seed, "round":b.round, "phase":b.phase,
+            "result":b.result, "end_reason":b.end_reason, "auto":b.auto_player,
+            "busy":b.busy, "ready":ready,
+            "needs_tick":b.anim is not None or (b.result is None and (b.busy or b.phase=="enemy" or b.auto_player)),
+            "selected":selected.uid if selected is not None else -1,
+            "map":[{"hex":list(h),"terrain":kind} for h,kind in sorted(b.map.terrain.items())],
+            "size":[C.MAP_COLS,C.MAP_ROWS], "units":units, "reachable":reach, "targets":targets,
+            "animation":animation, "stats":b.stats.copy(),
+            "log":[t for t,_ in b.log[-7:]],
+        }
+
+    def command(self, request: dict) -> dict:
+        if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
+            raise ValueError("Неподдерживаемая версия протокола")
+        op = request.get("op")
+        if op == "new":
+            seed = wire_int(request.get("seed", 42))
+            if seed is None or not 0 <= seed < 2**31:
+                raise ValueError("Некорректный seed")
+            self.battle = Battle(seed=seed, auto_player=bool(request.get("auto",False)))
+            return {"ok":True,"state":self.snapshot()}
+        if self.battle is None:
+            raise ValueError("Сначала создайте бой")
+        b=self.battle
+        ok=False
+        if op == "tick":
+            b.update(DT)
+            ok=True
+        elif op == "select":
+            u=next((u for u in b.units if u.uid==request.get("uid")),None)
+            if u is not None and b.player_turn and not b.busy and u.side=="player" and u.active and not u.fleeing:
+                b.select(u); ok=True
+        elif op == "move":
+            u=b.selected
+            h=request.get("hex")
+            if isinstance(h,list) and len(h)==2 and all(wire_int(v) is not None for v in h) and u and b.player_turn and not b.busy:
+                h=tuple(wire_int(v) for v in h)
+                if h in b.reachable_for(u) and h!=u.pos:
+                    ok=b.do_move(u,b.find_path(u,h))
+        elif op == "attack":
+            e=next((e for e in b.units if e.uid==request.get("uid")),None)
+            if e is not None and b.selected and b.player_turn and not b.busy:
+                ok=b.do_attack(b.selected,e)
+        elif op == "defend":
+            if b.selected and b.player_turn and not b.busy:
+                ok=b.do_defend(b.selected)
+        elif op == "end_turn":
+            if b.player_turn:
+                ok=b.end_player_phase()
+        elif op == "next":
+            if b.player_turn and not b.busy and b.result is None:
+                b.select_next_ready(); ok=True
+        elif op == "auto":
+            if b.result is None and b.anim is None:
+                b.auto_player=not b.auto_player
+                b.clear_script()
+                b._pending_end=False
+                if b.player_turn:
+                    b.select_next_ready()
+                ok=True
+        elif op == "state":
+            ok=True
+        else:
+            raise ValueError("Неизвестная команда")
+        return {"ok":ok,"state":self.snapshot()}
+
+
+def main():
+    # UTF-8 independent of Windows console encoding; stdout is protocol only.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    session=Session()
+    for line in sys.stdin:
+        request=None
+        try:
+            request=json.loads(line)
+            if isinstance(request,dict) and request.get("op")=="quit" and request.get("protocol")==PROTOCOL:
+                break
+            result=session.command(request)
+        except (ValueError,TypeError,KeyError,OverflowError) as exc:
+            result={"ok":False,"error":str(exc)}
+        result["id"]=request.get("id") if isinstance(request,dict) else None
+        print(json.dumps(result,ensure_ascii=False,separators=(",",":")),flush=True)
+
+
+if __name__=="__main__":
+    main()
