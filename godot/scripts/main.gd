@@ -252,6 +252,10 @@ func resume() -> void:
 	menu_layer.hide()
 
 func on_state(reply: Dictionary) -> void:
+	if smoke and not reply.get("ok",false):
+		push_error("Core rejected smoke command at stage %s: %s"%[smoke_stage,reply.get("id")])
+		get_tree().quit(1)
+		return
 	state=reply["state"]
 	if not map_ready or int(state["seed"])!=last_seed:
 		world.build(state["map"],state["size"],int(state["seed"]))
@@ -444,8 +448,8 @@ func advance_smoke() -> void:
 		client.send("move",{"hex":smoke_goal})
 	elif smoke_stage==1 and state["ready"]:
 		var u: Dictionary=by_id[int(state["selected"])]
-		if u["hex"]!=smoke_goal or not u["moved"]:
-			push_error("3D move did not reach the requested hex")
+		if world.cell(u["hex"])!=world.cell(smoke_goal) or not u["moved"]:
+			push_error("3D move did not reach the requested hex: goal=%s actual=%s moved=%s"%[smoke_goal,u["hex"],u["moved"]])
 			get_tree().quit(1)
 			return
 		smoke_stage=2

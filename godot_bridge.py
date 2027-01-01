@@ -6,6 +6,7 @@ serialization of Python objects, or arbitrary code execution is needed.
 from __future__ import annotations
 
 import json
+import math
 import sys
 from dataclasses import asdict
 
@@ -17,6 +18,16 @@ from appearance import SKIN, HAIR_COLOR
 
 PROTOCOL = 1
 DT = 0.075
+
+
+def wire_int(value):
+    # Godot JSON represents numbers as doubles. Accept only integral finite
+    # values, never booleans, strings, fractions or non-finite numbers.
+    if type(value) is int:
+        return value
+    if type(value) is float and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
 
 
 class Session:
@@ -90,8 +101,8 @@ class Session:
             raise ValueError("Неподдерживаемая версия протокола")
         op = request.get("op")
         if op == "new":
-            seed = request.get("seed", 42)
-            if type(seed) is not int or not 0 <= seed < 2**31:
+            seed = wire_int(request.get("seed", 42))
+            if seed is None or not 0 <= seed < 2**31:
                 raise ValueError("Некорректный seed")
             self.battle = Battle(seed=seed, auto_player=bool(request.get("auto",False)))
             return {"ok":True,"state":self.snapshot()}
@@ -109,8 +120,8 @@ class Session:
         elif op == "move":
             u=b.selected
             h=request.get("hex")
-            if isinstance(h,list) and len(h)==2 and all(type(v) is int for v in h) and u and b.player_turn and not b.busy:
-                h=tuple(h)
+            if isinstance(h,list) and len(h)==2 and all(wire_int(v) is not None for v in h) and u and b.player_turn and not b.busy:
+                h=tuple(wire_int(v) for v in h)
                 if h in b.reachable_for(u) and h!=u.pos:
                     ok=b.do_move(u,b.find_path(u,h))
         elif op == "attack":

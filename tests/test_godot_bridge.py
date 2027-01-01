@@ -52,6 +52,7 @@ def test_protocol_rejects_illegal_and_foreign_commands():
     assert not cmd(s,"select",uid=100)["ok"]
     assert not cmd(s,"attack",uid=1)["ok"]
     assert not cmd(s,"move",hex=["3","4"])["ok"]
+    assert not cmd(s,"move",hex=[1.25,4.0])["ok"]
     assert cmd(s,"state")["state"] == before
     with pytest.raises(ValueError):
         s.command({"protocol":999,"op":"new"})
@@ -95,3 +96,13 @@ def test_bridge_attack_and_morale_armor_state():
     assert changed["helmet"]<changed["helmet_max"]
     assert state["stats"]["dealt"]==e.max_hp-e.hp
     assert state["stats"]["armor_dealt"]>0
+
+
+def test_integral_json_doubles_are_valid_coordinates():
+    s=Session()
+    cmd(s,"new",seed=42.0)
+    state=until_ready(s)
+    goal=state["reachable"][0]["hex"]
+    assert cmd(s,"move",hex=[float(v) for v in goal])["ok"]
+    state=until_ready(s)
+    assert next(u for u in state["units"] if u["uid"]==state["selected"])["hex"]==goal
