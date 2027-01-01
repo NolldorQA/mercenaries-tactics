@@ -3,6 +3,7 @@ const Client = preload("res://scripts/core_client.gd")
 const World = preload("res://scripts/hex_world.gd")
 const CameraRig = preload("res://scripts/orbit_camera.gd")
 const Fighter = preload("res://scripts/fighter.gd")
+const HudText = preload("res://scripts/hud_text.gd")
 var client
 var world
 var camera
@@ -17,6 +18,10 @@ var paused := true
 var tick_timer := 0.0
 var map_units: Node3D
 var hud: CanvasLayer
+var header_panel: PanelContainer
+var header_title: Label
+var sidebar_panel: PanelContainer
+var game_version: String
 var status: Label
 var selected_text: Label
 var target_text: Label
@@ -39,6 +44,8 @@ var smoke_goal: Array=[]
 var projectile: MeshInstance3D
 
 func _ready() -> void:
+	game_version = str(ProjectSettings.get_setting("application/config/version"))
+	get_window().title = HudText.release_title(str(ProjectSettings.get_setting("application/config/name")), game_version)
 	var env := WorldEnvironment.new()
 	var environment := Environment.new()
 	environment.background_mode=Environment.BG_COLOR
@@ -78,7 +85,7 @@ func _ready() -> void:
 	client.failed.connect(on_error)
 	smoke="--smoke" in OS.get_cmdline_user_args()
 	if smoke:
-		smoke_deadline=Time.get_ticks_msec()+45000
+		smoke_deadline=Time.get_ticks_msec()+75000
 		start_battle(false)
 
 func style(bg: Color,border: Color=Color("#424a43"),radius: int=8) -> StyleBoxFlat:
@@ -93,12 +100,12 @@ func style(bg: Color,border: Color=Color("#424a43"),radius: int=8) -> StyleBoxFl
 	s.content_margin_bottom=10
 	return s
 
-func txt(parent: Control, value: String, size: int=16, color: Color=Color("#dfded0")) -> Label:
+func txt(parent: Control, value: String, size: int=16, color: Color=Color("#dfded0"), wrap: bool=true) -> Label:
 	var l := Label.new()
 	l.text=value
 	l.add_theme_font_size_override("font_size",size)
 	l.add_theme_color_override("font_color",color)
-	l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
 	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
@@ -121,35 +128,50 @@ func make_ui() -> void:
 	hud=CanvasLayer.new()
 	add_child(hud)
 	var root := Control.new()
+	hud.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	hud.add_child(root)
-	var top := PanelContainer.new()
-	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_left=18
-	top.offset_right=-18
-	top.offset_top=12
-	top.offset_bottom=64
-	top.add_theme_stylebox_override("panel",style(Color("#202824ec")))
-	root.add_child(top)
+	# Do not autowrap labels in a horizontal toolbar. A wrapped Label in a
+	# container reports a tiny minimum width and can collapse to one glyph.
+	header_panel=PanelContainer.new()
+	root.add_child(header_panel)
+	header_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	header_panel.offset_left=18
+	header_panel.offset_right=-18
+	header_panel.offset_top=12
+	header_panel.offset_bottom=92
+	var header_style := style(Color("#202824ec"))
+	header_style.content_margin_top=5
+	header_style.content_margin_bottom=5
+	header_panel.add_theme_stylebox_override("panel",header_style)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",18)
-	top.add_child(row)
-	txt(row,"НАЁМНИКИ  /  3D",23,Color("#dfc17b"))
-	status=txt(row,"Подготовка боя",18)
+	header_panel.add_child(row)
+	header_title=txt(row,HudText.release_title("НАЁМНИКИ / 3D",game_version),21,Color("#dfc17b"),false)
+	header_title.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	status=txt(row,"Подготовка боя",17,Color("#dfded0"),false)
 	status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	button(row,"Меню  [Esc]",open_menu)
-	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	panel.offset_left=-324
-	panel.offset_right=-18
-	panel.offset_top=78
-	panel.offset_bottom=-66
-	panel.add_theme_stylebox_override("panel",style(Color("#202824ee")))
-	root.add_child(panel)
+	status.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	button(row,"Меню [Esc]",open_menu)
+	sidebar_panel=PanelContainer.new()
+	root.add_child(sidebar_panel)
+	sidebar_panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	sidebar_panel.offset_left=-324
+	sidebar_panel.offset_right=-18
+	sidebar_panel.offset_top=104
+	sidebar_panel.offset_bottom=-66
+	sidebar_panel.add_theme_stylebox_override("panel",style(Color("#202824ee")))
+	# Keep the sidebar inside the viewport even when log/card text wraps.
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO
+	sidebar_panel.add_child(scroll)
 	var col := VBoxContainer.new()
+	col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation",9)
-	panel.add_child(col)
+	scroll.add_child(col)
 	txt(col,"ВЫБРАННЫЙ БОЕЦ",13,Color("#b7ac87"))
 	selected_text=txt(col,"—",18)
 	txt(col,"ЦЕЛЬ",13,Color("#b7ac87"))
@@ -169,22 +191,22 @@ func make_ui() -> void:
 	log_text=txt(col,"",14,Color("#c8c9ba"))
 	log_text.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	var bottom := PanelContainer.new()
+	root.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_left=18
 	bottom.offset_right=-18
 	bottom.offset_top=-57
 	bottom.offset_bottom=-12
 	bottom.add_theme_stylebox_override("panel",style(Color("#202824ee")))
-	root.add_child(bottom)
 	guide=txt(bottom,"ЛКМ — выбор / движение / атака    •    WASD — камера    •    Колесо — масштаб    •    Shift+СКМ / Q E — поворот",15)
 	# Modal main menu. Mouse input on this overlay never reaches the battlefield.
 	menu_layer=ColorRect.new()
 	menu_layer.color=Color(0.045,0.065,0.06,.88)
-	menu_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(menu_layer)
+	menu_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu_layer.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu_panel=PanelContainer.new()
 	menu_panel.custom_minimum_size=Vector2(440,0)
 	menu_panel.add_theme_stylebox_override("panel",style(Color("#222b26"),Color("#756d53"),12))
@@ -192,7 +214,7 @@ func make_ui() -> void:
 	var items := VBoxContainer.new()
 	items.add_theme_constant_override("separation",13)
 	menu_panel.add_child(items)
-	menu_title=txt(items,"НАЁМНИКИ",42,Color("#e2c17d"))
+	menu_title=txt(items,HudText.release_title("НАЁМНИКИ",game_version),34,Color("#e2c17d"),false)
 	menu_title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var subtitle := txt(items,"Mercenaries Tactics · 3D",17,Color("#a5ad9d"))
 	subtitle.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -241,7 +263,7 @@ func open_menu() -> void:
 	paused=true
 	camera.set_process(false)
 	resume_button.disabled=state.is_empty() or state.get("result")!=null or client.process_id<0
-	menu_title.text="НАЁМНИКИ"
+	menu_title.text=HudText.release_title("НАЁМНИКИ",game_version)
 	menu_layer.show()
 
 func resume() -> void:
@@ -328,34 +350,23 @@ func unit_at(h: Vector2i) -> Dictionary:
 func update_hud() -> void:
 	if state.is_empty():
 		return
-	var phase := "Братья" if state["phase"]=="player" else "Бандиты" if state["phase"]=="enemy" else "Бой завершён"
-	status.text="Раунд %s  ·  %s%s  ·  карта %s"%[state["round"],phase,"  /  ДЕМО" if state["auto"] else "",state["seed"]]
+	status.text=HudText.phase_line(state)
 	var u: Dictionary=by_id.get(int(state["selected"]),{})
-	if u.is_empty():
-		selected_text.text="Никто не выбран"
-	else:
-		selected_text.text="%s  /  %s\nHP %s/%s   •   Броня %s/%s\nШлем %s/%s   •   %s\nХод %s   •   Дальн. %s\nУрон %s–%s   •   Проб. %s%%"%[
-			u["name"],u["class_name"],u["hp"],u["max_hp"],u["armor"],u["armor_max"],u["helmet"],u["helmet_max"],u["mood"],
-			u["move"],u["reach"],u["damage"][0],u["damage"][1],u["pierce"]]
+	selected_text.text=HudText.unit_card(u)
 	var enemy := unit_at(hover)
 	if targets.has(hover):
-		var t: Dictionary=targets[hover]
-		target_text.text="%s · %s%%\nHP −%s…%s  •  %s"%[enemy["name"],t["chance"],t["damage"][0],t["damage"][1],enemy["mood"]]
+		target_text.text=HudText.attack_preview(enemy,targets[hover])
 	elif not enemy.is_empty() and enemy["side"]=="enemy":
-		target_text.text="%s  ·  HP %s/%s\n%s  /  вне доступной атаки"%[enemy["name"],enemy["hp"],enemy["max_hp"],enemy["mood"]]
+		target_text.text=HudText.unavailable_target(enemy)
 	elif reach.has(hover):
-		target_text.text="Маршрут · %s ОД"%reach[hover]["cost"]
+		target_text.text=HudText.route_cost(reach[hover]["cost"])
 	else:
 		target_text.text="Наведи на бойца или гекс"
 	log_text.text="\n".join(PackedStringArray(state["log"]))
 	for b: Button in action_buttons:
 		b.disabled=not bool(state["ready"])
 	action_buttons[-1].disabled=state["result"]!=null
-	if state["result"]!=null:
-		result_text.text="ПОБЕДА" if state["result"]=="win" else "ПОРАЖЕНИЕ"
-		result_text.text+="  ·  %s раундов"%state["round"]
-	else:
-		result_text.text=""
+	result_text.text=HudText.result_line(state)
 	guide.text="ЛКМ — выбор / путь / атака     WASD — камера     Колесо — масштаб     СКМ — сдвиг     Shift+СКМ / Q E — поворот"
 
 func pick_unit_or_tile(point: Vector2) -> Vector2i:
@@ -437,6 +448,13 @@ func advance_smoke() -> void:
 			return
 		smoke_goal=[h.x,h.y]
 		smoke_stage=1
+		# Container sizes are finalized on the next frame. Verify the
+		# exact regression from 0.1.0 before recording the screenshot.
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if not verify_hud_layout():
+			get_tree().quit(1)
+			return
 		if "--capture" in OS.get_cmdline_user_args():
 			await RenderingServer.frame_post_draw
 			var img := get_viewport().get_texture().get_image()
@@ -460,3 +478,23 @@ func advance_smoke() -> void:
 	elif smoke_stage==3 and int(state["round"])>=2 and state["ready"]:
 		print("GODOT_3D_SMOKE_OK: board, camera pick, move, defense, enemy phase")
 		get_tree().quit()
+
+func verify_hud_layout() -> bool:
+	var header_rect := header_panel.get_global_rect()
+	var title_rect := header_title.get_global_rect()
+	var status_rect := status.get_global_rect()
+	var sidebar_rect := sidebar_panel.get_global_rect()
+	var title_width := header_title.get_theme_font("font").get_string_size(
+		header_title.text,HORIZONTAL_ALIGNMENT_LEFT,-1,header_title.get_theme_font_size("font_size")).x
+	var title_fits := title_rect.size.x + 1.0 >= title_width
+	if header_rect.size.y > 84.0 or header_rect.end.y > sidebar_rect.position.y or not title_fits or header_title.get_line_count()!=1 or status.get_line_count()!=1 or title_rect.end.x > status_rect.position.x + 1.0 or title_rect.end.y > header_rect.end.y + 1.0 or sidebar_rect.end.y > get_viewport().get_visible_rect().end.y:
+		push_error("HUD layout regression: header=%s title=%s status=%s sidebar=%s text_width=%s lines=%s/%s" % [header_rect,title_rect,status_rect,sidebar_rect,title_width,header_title.get_line_count(),status.get_line_count()])
+		return false
+	if not ("v"+game_version in header_title.text and "v"+game_version in menu_title.text and "v"+game_version in get_window().title):
+		push_error("Version missing from the header, main menu or window title")
+		return false
+	if not status.text.begins_with("Раунд 1  ·") or not status.text.ends_with("карта 42") or ".0" in selected_text.text or "HP 50/50" not in selected_text.text:
+		push_error("HUD number formatting regression: %s / %s" % [status.text,selected_text.text])
+		return false
+	print("GODOT_HUD_LAYOUT_OK: title %s, header height %d, %s" % [header_title.text,int(header_rect.size.y),status.text])
+	return true
