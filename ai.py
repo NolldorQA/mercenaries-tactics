@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import combat
 import config as C
+import morale
 from hexmap import distance
 
 
@@ -14,7 +15,8 @@ def _route_risk(unit, path, battle):
             unit.pos = h
             for attacker in battle.zoc_holders_at(h, unit.side):
                 chance = combat.hit_chance(attacker, unit, battle, C.ZOC_HIT_BONUS) / 100
-                risk += chance * (combat.avg_damage(attacker) + (14 if unit.hp <= attacker.type.dmg[1] else 6))
+                hp, wear = combat.expected_damage(attacker, unit)
+                risk += chance * (hp + wear*.35 + (14 if unit.hp <= combat.damage_preview(attacker, unit)[1] else 6))
     finally:
         unit.pos = old
     return risk
@@ -27,18 +29,23 @@ def _attack_score(unit, target, h, cost, battle):
         chance = combat.hit_chance(unit, target, battle)
     finally:
         unit.pos = old
-    lo, hi = unit.type.dmg
-    score = chance / 100 * (lo + hi) / 2
+    hp, wear = combat.expected_damage(unit, target)
+    _, hi = combat.damage_preview(unit, target)
+    score = chance / 100 * (hp + wear*.42)
     if target.hp <= hi:
         score += 26 * chance / 100
     score += (1 - target.hp_frac) * 10
     if target.ranged:
         score += 6
-    if target.type.key in ("chief", "veteran"):
-        score += 4
+    if target.leader:
+        score += 5
+    if target.morale < 0 and not target.fleeing:
+        score += abs(target.morale)*2
+    if target.fleeing:
+        score -= 6  # сначала активные угрозы
     terr = battle.map.at(h)
     score += terr.def_bonus * .25 + terr.atk_bonus * .2
-    engaged = [e for e in battle.units if e.alive and e.side != unit.side and distance(h, e.pos) == 1]
+    engaged = [e for e in battle.units if e.active and not e.fleeing and e.side != unit.side and distance(h, e.pos) == 1]
     if unit.ranged:
         score -= len(engaged) * 7
         if 2 <= distance(h, target.pos) <= combat.attack_range(unit, battle, h):
@@ -48,6 +55,9 @@ def _attack_score(unit, target, h, cost, battle):
     else:
         score += sum(4 for e in engaged if e.ranged)
         score -= max(0, len(engaged) - 1) * 2
+    if unit.morale < 0 and any(a.active and a.side == unit.side and a is not unit and a.leader
+                               and a.morale >= 0 and distance(h, a.pos) == 1 for a in battle.units):
+        score += 3
     return score - cost * .3
 
 
@@ -64,13 +74,15 @@ def _approach_score(unit, h, cost, battle, enemies):
 
 
 def plan(unit, battle) -> list:
-    enemies = [e for e in battle.units if e.alive and e.side != unit.side]
+    if unit.fleeing:
+        return morale.plan_flee(unit, battle)
+    enemies = [e for e in battle.units if e.active and e.side != unit.side]
     if not enemies:
         return [("defend", None)]
     reach = battle.reachable_for(unit)
     # Один поиск пути на актёра вместо Дейкстры на каждый кандидат.
     if unit.can_move:
-        _, prev = battle.map.movement_field(unit.pos, unit.type.move, battle.pass_blocked(unit),
+        _, prev = battle.map.movement_field(unit.pos, unit.loadout.move, battle.pass_blocked(unit),
                                             battle.enemy_zoc_hexes(unit.side))
     else:
         prev = {}

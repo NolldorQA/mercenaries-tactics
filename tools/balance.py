@@ -23,6 +23,7 @@ def run(n: int, seed0: int = 0):
     if n < 1:
         raise ValueError("Число боёв должно быть положительным")
     wins, rounds, losses, kills = 0, [], [], []
+    fled_p, fled_e, routs = 0, 0, 0
     for seed in range(seed0, seed0 + n):
         b = Battle(seed=seed, auto_player=True, speed=500)
         steps = 0
@@ -32,17 +33,21 @@ def run(n: int, seed0: int = 0):
         if b.result is None:
             raise RuntimeError(f"Бой не завершился (seed={seed})")
         wins += b.result == "win"
+        fled_p += b.stats["fled_player"]
+        fled_e += b.stats["fled_enemy"]
+        routs += b.end_reason == "rout"
         rounds.append(b.stats["rounds"])
         losses.append(b.stats["losses"])
         kills.append(b.stats["kills"])
     return dict(win=wins / n, rounds=statistics.mean(rounds),
                 losses=statistics.mean(losses), kills=statistics.mean(kills),
-                rmin=min(rounds), rmax=max(rounds))
+                rmin=min(rounds), rmax=max(rounds), fled_p=fled_p, fled_e=fled_e, routs=routs)
 
 
 def show(tag, st):
     print(f"{tag:<34} побед {st['win']*100:5.1f}%   раундов {st['rounds']:4.1f} "
-          f"({st['rmin']}–{st['rmax']})   потерь {st['losses']:.2f}   убито {st['kills']:.2f}")
+          f"({st['rmin']}–{st['rmax']})   потерь {st['losses']:.2f}   убито {st['kills']:.2f}"
+          f"   бежали {st['fled_p']}/{st['fled_e']}   разгромов духа {st['routs']}")
 
 
 def sweep(n):

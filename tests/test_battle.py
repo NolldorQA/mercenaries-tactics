@@ -20,8 +20,8 @@ def battlefield():
 
 
 def snapshot(b):
-    return ([(u.uid, u.pos, u.hp, u.moved, u.acted, u.defending, u.alive) for u in b.units],
-            b.phase, b.round, b.result, b.anim, b.timer, tuple(b.log), b.rng.getstate())
+    return ([(u.uid, u.pos, u.hp, u.moved, u.acted, u.defending, u.alive, u.morale, u.escaped, u.body_armor, u.head_armor) for u in b.units],
+            b.phase, b.round, b.result, b.anim, b.timer, tuple(b.log), b.rng.getstate(), b.morale_rng.getstate())
 
 
 @pytest.mark.parametrize("path", [
@@ -169,10 +169,12 @@ def test_auto_battle_finishes_and_preserves_invariants(seed):
     for _ in range(60000):
         b.update(.05)
         if b.anim is None:
-            alive = [u for u in b.units if u.alive]
+            alive = [u for u in b.units if u.active]
             assert len({u.pos for u in alive}) == len(alive)
             assert all(b.map.passable(u.pos) for u in alive)
         assert all((u.hp > 0) == u.alive and 0 <= u.hp <= u.max_hp for u in b.units)
+        assert all(-3 <= u.morale <= 1 and 0 <= u.body_armor <= u.loadout.body
+                   and 0 <= u.head_armor <= u.loadout.head and (not u.escaped or u.alive) for u in b.units)
         if b.result is not None:
             break
     assert b.result in ("win", "lose")

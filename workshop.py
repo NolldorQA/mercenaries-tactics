@@ -1,13 +1,14 @@
 """Редактор общего визуального шаблона: данные отдельно от отрисовки."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import random
 
 import config as C
 import units as U
-from appearance import FIELDS, FighterLook, default_look, label, options, random_look
+from appearance import FIELDS, FighterLook, default_look, label, options, random_look, Equipment
+from equipment_rules import stats_for
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class Workshop:
         self.seed = seed
         self.rng = random.Random(seed ^ 0xACCE55)
         self.slots = []
+        self.locked = units is not None
+        self.current = {} if units is None else {(u.uid,u.type.key):u for u in units}
         if units is None:
             for side, roster, start in (("player", U.PLAYER_ROSTER, 0), ("enemy", U.ENEMY_ROSTER, 100)):
                 for i, role in enumerate(roster):
@@ -35,7 +38,8 @@ class Workshop:
         else:
             self.slots = [Slot(u.uid, u.type.key, u.side, u.name) for u in units]
             self.looks = {(u.uid, u.type.key): u.look for u in units}
-        self.looks.update({s.key: overrides[s.key] for s in self.slots if s.key in overrides})
+        if not self.locked:
+            self.looks.update({s.key: overrides[s.key] for s in self.slots if s.key in overrides})
         self.edited: dict[tuple[int, str], FighterLook] = {}
         self.selected = 0
         self.field = 0
@@ -56,11 +60,15 @@ class Workshop:
         self.field = (self.field + delta) % len(FIELDS)
 
     def set_look(self, look):
+        if self.locked:
+            look = replace(look, equipment=self.look.equipment)
         self.looks[self.slot.key] = look
         self.edited[self.slot.key] = look
 
     def adjust(self, delta):
         field = FIELDS[self.field][0]
+        if self.locked and field in Equipment.__dataclass_fields__:
+            return
         choices = options(field, self.slot.role)
         if len(choices) > 1:
             i = choices.index(self.look.value(field))
@@ -101,8 +109,8 @@ def _stage():
     for k in range(24,0,-1):
         f=k/24
         v=round(36+27*(1-f))
-        w,h=round(400*f),round(460*f)
-        pygame.draw.ellipse(surface,(v,v-1,max(30,v-9),255),(218-w//2,249-h//2,w,h))
+        w,h=round(400*f),round(400*f)
+        pygame.draw.ellipse(surface,(v,v-1,max(30,v-9),255),(218-w//2,207-h//2,w,h))
     return surface
 
 
@@ -147,31 +155,48 @@ def draw(renderer, state: Workshop):
     t(U.TYPES[state.slot.role].name, 536, 133, 30, C.C_TEXT, True, "center")
     # Камерная подсветка сцены и низкая подставка под модель.
     c.blit(_stage(),(318,154))
-    pygame.draw.ellipse(c,(18,18,16),(373,620,326,39))
+    pygame.draw.ellipse(c,(18,18,16),(373,552,326,39))
     # Панель предпросмотра с покадровым циклом выбранного действия.
-    pygame.draw.ellipse(c, (24, 23, 20), (386, 607, 300, 48))
-    pygame.draw.ellipse(c, col, (386, 607, 300, 48), 2)
+    pygame.draw.ellipse(c, (24, 23, 20), (386, 541, 300, 48))
+    pygame.draw.ellipse(c, col, (386, 541, 300, 48), 2)
     state_name = state.preview
     if state_name == "attack":
         state_name = "ranged" if state.slot.role in ("archer", "poacher") else "melee"
     fps = 6 if state_name in ("idle","guard") else 12
     f = int(pygame.time.get_ticks()/1000*fps)%FRAME_COUNT[state_name]
     # Отдаляем камеру у широких замахов; всё оружие помещается в кадр.
-    size = 315 if state_name=="melee" else 450
+    size = 290 if state_name=="melee" else 385
     anchor_x = 536 + (54 if state.slot.side=="enemy" else -54) if state_name=="melee" else 536
     image = animated_sprite(state.look,col,size,state.slot.side=="enemy",state_name,f)
     previous_clip = c.get_clip()
-    c.set_clip(pygame.Rect(318,153,436,501))
-    c.blit(image,animation_rect(image,size,anchor_x,631))
+    c.set_clip(pygame.Rect(318,153,436,440))
+    c.blit(image,animation_rect(image,size,anchor_x,563))
     c.set_clip(previous_clip)
+    # Вычисляется тем же каталогом, что и действительный бой.
+    stats=stats_for(U.TYPES[state.slot.role],state.look.equipment)
+    current=state.current.get(state.slot.key)
+    body=f"{current.body_armor}/{stats.body}" if current else str(stats.body)
+    head=f"{current.head_armor}/{stats.head}" if current else str(stats.head)
+    pygame.draw.rect(c,(34,32,28),(327,588,418,64),border_radius=5)
+    pygame.draw.rect(c,C.C_PANEL_EDGE,(327,588,418,64),1,border_radius=5)
+    values=(f"Атака {stats.hit}%",f"Урон {stats.damage[0]}–{stats.damage[1]}",
+            f"Защита {stats.defense}",f"Ход {stats.move}",
+            f"Дальн. {stats.reach}",f"Проб. {stats.pierce}%",
+            f"Броня {body}",f"Шлем {head}",
+            f"Вес {stats.weight}",f"Стойка +{stats.guard}",
+            f"Дух {U.TYPES[state.slot.role].resolve}%", "Лидер" if U.TYPES[state.slot.role].leader else "")
+    for i,value in enumerate(values):
+        t(value,337+(i%4)*103,595+(i//4)*18,17,C.C_TEXT if value else C.C_MUTED)
     for i,(key,label_text) in enumerate((("idle","Покой"),("run","Бег"),("attack","Атака"),("guard","Стойка"))):
         button((330+104*i,660,100,30),label_text,state.preview==key)
-    t("Только внешний вид — характеристики прежние", 536, 702, 18, C.C_MUTED, False, "center")
+    t("В бою меняется только внешность" if state.locked else "Снаряжение влияет на параметры боя", 536, 702, 18, C.C_MUTED, False, "center")
 
     for i, (key, name, _) in enumerate(FIELDS):
         y = 137 + 48*i
         active = i == state.field
         choices = options(key, state.slot.role)
+        if state.locked and key in Equipment.__dataclass_fields__:
+            choices = (state.look.value(key),)
         panel((780, y, 460, 44))
         if active:
             pygame.draw.rect(c, C.C_GOLD, (780, y, 460, 44), 1, border_radius=8)
@@ -179,7 +204,7 @@ def draw(renderer, state: Workshop):
         t("‹", 1058, y+22, 31, C.C_GOLD if len(choices)>1 else C.C_PANEL_EDGE, True, "center")
         t(label(key, state.look.value(key)), 1139, y+22, 19, C.C_TEXT if len(choices)>1 else C.C_MUTED, False, "center")
         t("›", 1220, y+22, 31, C.C_GOLD if len(choices)>1 else C.C_PANEL_EDGE, True, "center")
-    t("Шлем может скрывать волосы, лицо и шрамы.", 780, 620, 19, C.C_MUTED)
+    t("Экипировка заблокирована до нового боя." if state.locked else "Пробитие — доля урона мимо брони.", 780, 620, 19, C.C_MUTED)
     button((780, 642, 220, 49), "Случайный вид")
     button((1014, 642, 226, 49), "Сбросить")
     button((1014, 712, 226, 53), "Готово", True)
