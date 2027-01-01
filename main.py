@@ -35,6 +35,7 @@ def main(argv=None):
         os.environ["SDL_AUDIODRIVER"] = "dummy"
 
     import pygame
+    import random
     import config as C
     from game import Battle
     from hexmap import pixel_to_hex
@@ -42,8 +43,12 @@ def main(argv=None):
     from sfx import Sfx
     from menu import MenuState, draw as draw_menu
 
-    pygame.init()
+    from workshop import Workshop, draw as draw_workshop
+
+    sfx = None
     try:
+        pygame.display.init()
+        pygame.font.init()
         screen = pygame.display.set_mode((C.WINDOW_W, C.WINDOW_H))
         pygame.display.set_caption(C.TITLE)
         clock = pygame.time.Clock()
@@ -57,11 +62,15 @@ def main(argv=None):
         running = True
         frame = 0
         next_seed = args.seed
+        custom_looks = {}
+        workshop = None
 
         def start_battle(auto=False):
             nonlocal battle, in_menu, show_help, next_seed
             battle = Battle(seed=next_seed, auto_player=auto, speed=args.speed)
             next_seed = None
+            for unit in battle.units:
+                unit.look = custom_looks.get((unit.uid, unit.type.key), unit.look)
             battle.on_event = sfx.on_event
             in_menu = False
             show_help = False
@@ -75,9 +84,30 @@ def main(argv=None):
             in_menu = True
             show_help = False
 
+        def open_workshop():
+            nonlocal workshop, next_seed
+            if battle is not None and battle.result is None:
+                workshop = Workshop(battle.seed, custom_looks, battle.units)
+            else:
+                if next_seed is None:
+                    next_seed = random.randrange(1 << 30)
+                workshop = Workshop(next_seed, custom_looks)
+
+        def close_workshop():
+            nonlocal workshop
+            custom_looks.update(workshop.edited)
+            if battle is not None and battle.result is None:
+                for unit in battle.units:
+                    unit.look = custom_looks.get((unit.uid, unit.type.key), unit.look)
+            workshop = None
+            open_menu()
+
         def activate(action):
             nonlocal in_menu, show_help, running
             if action is None:
+                return
+            if action == "quit":
+                running = False
                 return
             sfx.play("click")
             if action == "continue" and menu.can_continue:
@@ -88,8 +118,8 @@ def main(argv=None):
                 start_battle(True)
             elif action == "help":
                 show_help = True
-            elif action == "quit":
-                running = False
+            elif action == "workshop":
+                open_workshop()
 
         def hex_at(pos):
             mx, my = pos
@@ -101,6 +131,22 @@ def main(argv=None):
                 if ev.type == pygame.QUIT:
                     running = False
                     break
+                if workshop is not None:
+                    if ev.type == pygame.KEYDOWN:
+                        if ev.key in (pygame.K_ESCAPE, pygame.K_RETURN):
+                            close_workshop()
+                        elif ev.key == pygame.K_TAB:
+                            workshop.select(-1 if getattr(ev, "mod", 0) & pygame.KMOD_SHIFT else 1)
+                        elif ev.key in (pygame.K_UP, pygame.K_DOWN):
+                            workshop.move_field(-1 if ev.key == pygame.K_UP else 1)
+                        elif ev.key in (pygame.K_LEFT, pygame.K_RIGHT):
+                            workshop.adjust(-1 if ev.key == pygame.K_LEFT else 1)
+                        elif ev.key == pygame.K_r:
+                            workshop.randomize()
+                    elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+                        if workshop.click(ev.pos) == "done":
+                            close_workshop()
+                    continue
                 if show_help:
                     if ((ev.type == pygame.KEYDOWN and ev.key in (pygame.K_ESCAPE, pygame.K_h, pygame.K_RETURN))
                             or ev.type == pygame.MOUSEBUTTONDOWN):
@@ -160,7 +206,13 @@ def main(argv=None):
                     elif ev.button == 3 and battle.player_turn and not battle.busy and battle.selected:
                         battle.do_defend(battle.selected)
 
-            if in_menu:
+            # Не выполняем ни обновление боя, ни swap буфера после запроса выхода.
+            if not running:
+                break
+            if workshop is not None:
+                draw_workshop(renderer, workshop)
+                screen.blit(renderer.canvas, (0, 0))
+            elif in_menu:
                 draw_menu(renderer, menu)
                 if show_help:
                     renderer.draw_help()
@@ -179,7 +231,11 @@ def main(argv=None):
             pygame.image.save(screen, args.shot)
             print("скриншот:", args.shot)
     finally:
-        pygame.quit()
+        try:
+            if sfx is not None:
+                sfx.close()
+        finally:
+            pygame.quit()
     return 0
 
 

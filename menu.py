@@ -15,11 +15,12 @@ class MenuItem:
     rect: tuple[int, int, int, int]
 
 
-ITEMS = tuple(MenuItem(action, label, (104, 258 + 66 * i, 420, 52))
+ITEMS = tuple(MenuItem(action, label, (104, 246 + 62 * i, 420, 52))
               for i, (action, label) in enumerate((
                   ("continue", "Продолжить"),
                   ("new", "Новый бой"),
                   ("demo", "Демо: ИИ против ИИ"),
+                  ("workshop", "Редактор бойцов"),
                   ("help", "Правила игры"),
                   ("quit", "Выход"),
               )))
@@ -64,6 +65,8 @@ class MenuState:
 def draw(renderer, state: MenuState):
     """Рисует оригинальное меню в палитре игры, без внешних ассетов."""
     import pygame
+    from appearance import default_look
+    from model_render import sprite
 
     canvas = renderer.canvas
     canvas.fill(C.C_BG)
@@ -93,9 +96,12 @@ def draw(renderer, state: MenuState):
             if side:
                 color = C.C_PLAYER if side == "player" else C.C_ENEMY
                 dark = C.C_PLAYER_DARK if side == "player" else C.C_ENEMY_DARK
-                pygame.draw.circle(canvas, dark, (round(cx), round(cy)), 20)
-                pygame.draw.circle(canvas, color, (round(cx), round(cy)), 17)
-                renderer.draw_icon("shield" if side == "player" else "sword", cx, cy, C.C_TEXT)
+                pygame.draw.ellipse(canvas, dark, (cx - 25, cy + 11, 50, 23))
+                pygame.draw.ellipse(canvas, color, (cx - 25, cy + 11, 50, 23), 2)
+                roles = ("shield", "veteran", "archer") if side == "player" else ("chief", "thug", "poacher")
+                look = default_look(row * 7 + col, roles[row % 3], 42)
+                image = sprite(look, color, 82, side == "enemy")
+                canvas.blit(image, image.get_rect(midbottom=(round(cx), round(cy + 26))))
     pygame.draw.line(canvas, C.C_GOLD, (104, 105), (176, 105), 3)
     renderer.text("НАЁМНИКИ", 100, 124, 76, C.C_GOLD, True)
     renderer.text("Тактические сражения на гексах", 104, 205, 25, C.C_MUTED)

@@ -10,6 +10,7 @@ import random
 from dataclasses import dataclass, field
 
 import config as C
+from appearance import FighterLook, default_look
 
 
 @dataclass(frozen=True)
@@ -79,12 +80,15 @@ class Unit:
     death_t: float = 0.0
     facing: int = 1
     tags: list = field(default_factory=list)
+    look: FighterLook | None = None
 
     def __post_init__(self):
         self.hp = self.type.hp if self.hp is None else max(0, min(self.hp, self.type.hp))
         if not self.alive:
             self.hp = 0
         self.alive = self.hp > 0
+        if self.look is None:
+            self.look = default_look(self.uid, self.type.key)
 
     # --- свойства -----------------------------------------------------------
     @property
@@ -159,6 +163,7 @@ def make_side(side: str, roster: list[str], positions: list[tuple[int, int]],
     for i, (key, pos) in enumerate(zip(roster, positions)):
         t = TYPES[key]
         nm = pool[i % len(pool)]
-        units.append(Unit(uid=start_uid + i, type=t, side=side, pos=pos, name=nm))
+        units.append(Unit(uid=start_uid + i, type=t, side=side, pos=pos, name=nm,
+                          facing=1 if side == "player" else -1))
     return units
 

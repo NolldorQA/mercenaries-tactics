@@ -8,6 +8,8 @@ env/
 .idea/
 *.png
 !screenshots/menu.png
+!screenshots/workshop.png
+!screenshots/models-battle.png
 .pytest_cache/
 .deps/
 .DS_Store

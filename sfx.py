@@ -67,10 +67,16 @@ class Sfx:
     def __init__(self, enabled=True):
         self.enabled = enabled
         self.sounds = {}
+        self._owns_mixer = False
         if not enabled:
             return
         try:
-            pygame.mixer.init(frequency=RATE, size=-16, channels=1, buffer=512)
+            if pygame.mixer.get_init() is None:
+                pygame.mixer.init(frequency=RATE, size=-16, channels=1, buffer=512, allowedchanges=0)
+                self._owns_mixer = True
+            if pygame.mixer.get_init() != (RATE, -16, 1):
+                self.enabled = False
+                return
             recipes = {
                 "click": _tone(880, 0.05, 30, "square", 0.18),
                 "step": _noise(0.07, 26, 0.22, 0.18),
@@ -89,7 +95,21 @@ class Sfx:
             for name, samples in recipes.items():
                 self.sounds[name] = pygame.mixer.Sound(buffer=_pack(samples))
         except Exception:
-            self.enabled = False
+            self.close()
+
+    def close(self):
+        """Остановить воспроизведение до освобождения звука и закрытия SDL."""
+        self.enabled = False
+        if self._owns_mixer:
+            self._owns_mixer = False
+            try:
+                if pygame.mixer.get_init() is not None:
+                    pygame.mixer.stop()
+            finally:
+                self.sounds.clear()
+                pygame.mixer.quit()
+        else:
+            self.sounds.clear()
 
     def play(self, name: str):
         if not self.enabled:
