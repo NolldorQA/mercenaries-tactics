@@ -14,3 +14,8 @@ env/
 .pytest_cache/
 .deps/
 .DS_Store
+
+# Godot editor/import/cache output
+.godot/
+*.tmp
+!screenshots/armor-morale.png

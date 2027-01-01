@@ -1,0 +1,107 @@
+name: Godot 3D prototype
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  godot:
+    name: Godot 4.4.1 · headless and rendered smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GODOT_VERSION: 4.4.1-stable
+      GODOT_SILENCE_ROOT_WARNING: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Obtain official Godot runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl --fail --location --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/${archive}" -o "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          echo "$RUNNER_TEMP/godot" >> "$GITHUB_PATH"
+      - name: Parse and import Godot project
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine="Godot_v${GODOT_VERSION}_linux.x86_64"
+          "$engine" --version
+          "$engine" --headless --path godot --editor --import --quit 2>&1 | tee import.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' import.log; then exit 1; fi
+      - name: Headless integration through Python core
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MERCENARIES_PYTHON="$(command -v python)"
+          timeout 90s "Godot_v${GODOT_VERSION}_linux.x86_64" --headless --path godot -- --smoke 2>&1 | tee godot-headless.log
+          grep -q GODOT_3D_SMOKE_OK godot-headless.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' godot-headless.log; then exit 1; fi
+      - name: Render and exercise the game with software OpenGL
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri
+          export MERCENARIES_PYTHON="$(command -v python)"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout 100s xvfb-run -a "Godot_v${GODOT_VERSION}_linux.x86_64" --path godot -- --smoke --capture 2>&1 | tee godot-render.log
+          grep -q GODOT_3D_SMOKE_OK godot-render.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' godot-render.log; then exit 1; fi
+          test -s godot-3d-smoke.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: godot-3d-smoke
+          path: |
+            godot-3d-smoke.png
+            import.log
+            godot-headless.log
+            godot-render.log
+
+  godot-windows:
+    name: Godot 4.4.1 · Windows bridge smoke
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      GODOT_VERSION: 4.4.1-stable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Obtain official Godot runtime
+        shell: pwsh
+        run: |
+          $archive = "Godot_v${env:GODOT_VERSION}_win64.exe.zip"
+          $zip = Join-Path $env:RUNNER_TEMP 'godot.zip'
+          Invoke-WebRequest -Uri "https://github.com/godotengine/godot-builds/releases/download/${env:GODOT_VERSION}/$archive" -OutFile $zip
+          Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'godot')
+      - name: Headless Godot integration on Windows
+        shell: pwsh
+        run: |
+          $engine = Join-Path $env:RUNNER_TEMP "godot\Godot_v${env:GODOT_VERSION}_win64_console.exe"
+          $env:MERCENARIES_PYTHON = (Get-Command python).Source
+          & $engine --headless --path godot --editor --import --quit 2>&1 | Tee-Object import-win.log
+          if ($LASTEXITCODE -ne 0 -or (Select-String -Path import-win.log -Pattern 'SCRIPT ERROR|Parse Error|Failed to load script')) { exit 1 }
+          & $engine --headless --path godot -- --smoke 2>&1 | Tee-Object godot-win.log
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -Path godot-win.log -Pattern 'GODOT_3D_SMOKE_OK')) { exit 1 }
+          if (Select-String -Path godot-win.log -Pattern 'SCRIPT ERROR|Parse Error|Failed to load script') { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: godot-windows-smoke
+          path: |
+            import-win.log
+            godot-win.log
