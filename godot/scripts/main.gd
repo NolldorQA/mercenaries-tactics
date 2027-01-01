@@ -139,14 +139,17 @@ func make_ui() -> void:
 	header_panel.offset_left=18
 	header_panel.offset_right=-18
 	header_panel.offset_top=12
-	header_panel.offset_bottom=74
-	header_panel.add_theme_stylebox_override("panel",style(Color("#202824ec")))
+	header_panel.offset_bottom=92
+	var header_style := style(Color("#202824ec"))
+	header_style.content_margin_top=5
+	header_style.content_margin_bottom=5
+	header_panel.add_theme_stylebox_override("panel",header_style)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",18)
 	header_panel.add_child(row)
-	header_title=txt(row,HudText.release_title("НАЁМНИКИ / 3D",game_version),23,Color("#dfc17b"),false)
+	header_title=txt(row,HudText.release_title("НАЁМНИКИ / 3D",game_version),21,Color("#dfc17b"),false)
 	header_title.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-	status=txt(row,"Подготовка боя",18,Color("#dfded0"),false)
+	status=txt(row,"Подготовка боя",17,Color("#dfded0"),false)
 	status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	status.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -156,12 +159,19 @@ func make_ui() -> void:
 	sidebar_panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 	sidebar_panel.offset_left=-324
 	sidebar_panel.offset_right=-18
-	sidebar_panel.offset_top=86
+	sidebar_panel.offset_top=104
 	sidebar_panel.offset_bottom=-66
 	sidebar_panel.add_theme_stylebox_override("panel",style(Color("#202824ee")))
+	# Keep the sidebar inside the viewport even when log/card text wraps.
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO
+	sidebar_panel.add_child(scroll)
 	var col := VBoxContainer.new()
+	col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation",9)
-	sidebar_panel.add_child(col)
+	scroll.add_child(col)
 	txt(col,"ВЫБРАННЫЙ БОЕЦ",13,Color("#b7ac87"))
 	selected_text=txt(col,"—",18)
 	txt(col,"ЦЕЛЬ",13,Color("#b7ac87"))
@@ -477,8 +487,8 @@ func verify_hud_layout() -> bool:
 	var title_width := header_title.get_theme_font("font").get_string_size(
 		header_title.text,HORIZONTAL_ALIGNMENT_LEFT,-1,header_title.get_theme_font_size("font_size")).x
 	var title_fits := title_rect.size.x + 1.0 >= title_width
-	if header_rect.size.y > 72.0 or header_rect.end.y > sidebar_rect.position.y or not title_fits or header_title.get_line_count()!=1 or status.get_line_count()!=1 or title_rect.end.x > status_rect.position.x + 1.0:
-		push_error("HUD layout regression: header=%s title=%s status=%s sidebar=%s text_width=%s" % [header_rect,title_rect,status_rect,sidebar_rect,title_width])
+	if header_rect.size.y > 84.0 or header_rect.end.y > sidebar_rect.position.y or not title_fits or header_title.get_line_count()!=1 or status.get_line_count()!=1 or title_rect.end.x > status_rect.position.x + 1.0 or title_rect.end.y > header_rect.end.y + 1.0 or sidebar_rect.end.y > get_viewport().get_visible_rect().end.y:
+		push_error("HUD layout regression: header=%s title=%s status=%s sidebar=%s text_width=%s lines=%s/%s" % [header_rect,title_rect,status_rect,sidebar_rect,title_width,header_title.get_line_count(),status.get_line_count()])
 		return false
 	if not ("v"+game_version in header_title.text and "v"+game_version in menu_title.text and "v"+game_version in get_window().title):
 		push_error("Version missing from the header, main menu or window title")
