@@ -41,3 +41,35 @@ jobs:
         run: |
           python main.py --headless --show-menu --mute --frames 4 --shot menu.png
           python main.py --headless --auto --mute --seed 42 --frames 10 --shot battle.png
+
+  windows-launcher:
+    name: Windows CMD launcher
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Export repository archive into a path with spaces
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'mercenaries-launcher.zip'
+          $game = Join-Path $env:RUNNER_TEMP 'Mercenaries QA !'
+          git archive --format=zip --output=$zip HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -Path $zip -DestinationPath $game
+          "GAME_DIR=$game" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Launch menu and battle from another directory
+        shell: cmd
+        run: |
+          cd /d "%RUNNER_TEMP%"
+          call "%GAME_DIR%\start_game.cmd" --headless --show-menu --mute --frames 4 --shot menu.png
+          if errorlevel 1 exit /b 1
+          if not exist "%GAME_DIR%\menu.png" exit /b 1
+          call "%GAME_DIR%\start_game.cmd" --headless --auto --mute --seed 42 --frames 10 --shot battle.png
+          if errorlevel 1 exit /b 1
+          if not exist "%GAME_DIR%\battle.png" exit /b 1
+          call "%GAME_DIR%\start_game.cmd" --headless --frames 0
+          if not errorlevel 2 exit /b 1
+          if errorlevel 3 exit /b 1
+          exit /b 0

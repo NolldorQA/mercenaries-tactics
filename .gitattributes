@@ -1,0 +1,2 @@
+# Preserve CRLF bytes for Windows CMD, including repository archives.
+*.cmd -text
