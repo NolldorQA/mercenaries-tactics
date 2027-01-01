@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import random
 
 import config as C
@@ -38,6 +39,7 @@ class Workshop:
         self.edited: dict[tuple[int, str], FighterLook] = {}
         self.selected = 0
         self.field = 0
+        self.preview = "idle"
 
     @property
     def slot(self):
@@ -75,6 +77,8 @@ class Workshop:
         if 40 <= x < 295 and 137 <= y < 137 + 47 * min(10, len(self.slots)):
             offset = min(max(self.selected - 9, 0), max(0, len(self.slots) - 10))
             self.selected = offset + (y - 137) // 47
+        elif 330 <= x < 746 and 660 <= y < 690:
+            self.preview = ("idle","run","attack","guard")[(x-330)//104]
         elif 780 <= x < 1240 and 137 <= y < 137 + 48 * len(FIELDS):
             self.field = (y - 137) // 48
             if 1040 <= x < 1078:
@@ -90,9 +94,22 @@ class Workshop:
         return None
 
 
+@lru_cache(maxsize=1)
+def _stage():
+    import pygame
+    surface=pygame.Surface((436,498),pygame.SRCALPHA)
+    for k in range(24,0,-1):
+        f=k/24
+        v=round(36+27*(1-f))
+        w,h=round(400*f),round(460*f)
+        pygame.draw.ellipse(surface,(v,v-1,max(30,v-9),255),(218-w//2,249-h//2,w,h))
+    return surface
+
+
 def draw(renderer, state: Workshop):
     import pygame
-    from model_render import sprite
+    from model_render import animated_sprite, animation_rect
+    from fighter_anim import FRAME_COUNT
 
     c = renderer.canvas
     t = renderer.text
@@ -128,11 +145,28 @@ def draw(renderer, state: Workshop):
     panel((316, 106, 440, 604))
     col = C.C_PLAYER if state.slot.side == "player" else C.C_ENEMY
     t(U.TYPES[state.slot.role].name, 536, 133, 30, C.C_TEXT, True, "center")
-    pygame.draw.ellipse(c, (24, 23, 20), (386, 623, 300, 48))
-    pygame.draw.ellipse(c, col, (386, 623, 300, 48), 2)
-    image = sprite(state.look, col, 501, state.slot.side == "enemy")
-    c.blit(image, image.get_rect(midbottom=(536, 672)))
-    t("Только внешний вид — характеристики прежние", 536, 686, 19, C.C_MUTED, False, "center")
+    # Камерная подсветка сцены и низкая подставка под модель.
+    c.blit(_stage(),(318,154))
+    pygame.draw.ellipse(c,(18,18,16),(373,620,326,39))
+    # Панель предпросмотра с покадровым циклом выбранного действия.
+    pygame.draw.ellipse(c, (24, 23, 20), (386, 607, 300, 48))
+    pygame.draw.ellipse(c, col, (386, 607, 300, 48), 2)
+    state_name = state.preview
+    if state_name == "attack":
+        state_name = "ranged" if state.slot.role in ("archer", "poacher") else "melee"
+    fps = 6 if state_name in ("idle","guard") else 12
+    f = int(pygame.time.get_ticks()/1000*fps)%FRAME_COUNT[state_name]
+    # Отдаляем камеру у широких замахов; всё оружие помещается в кадр.
+    size = 315 if state_name=="melee" else 450
+    anchor_x = 536 + (54 if state.slot.side=="enemy" else -54) if state_name=="melee" else 536
+    image = animated_sprite(state.look,col,size,state.slot.side=="enemy",state_name,f)
+    previous_clip = c.get_clip()
+    c.set_clip(pygame.Rect(318,153,436,501))
+    c.blit(image,animation_rect(image,size,anchor_x,631))
+    c.set_clip(previous_clip)
+    for i,(key,label_text) in enumerate((("idle","Покой"),("run","Бег"),("attack","Атака"),("guard","Стойка"))):
+        button((330+104*i,660,100,30),label_text,state.preview==key)
+    t("Только внешний вид — характеристики прежние", 536, 702, 18, C.C_MUTED, False, "center")
 
     for i, (key, name, _) in enumerate(FIELDS):
         y = 137 + 48*i

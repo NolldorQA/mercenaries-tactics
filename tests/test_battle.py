@@ -55,7 +55,8 @@ def test_movement_checks_terrain_cost_and_passability(battlefield):
 
 
 def test_legal_move_through_ally_and_no_action_while_animating(battlefield):
-    b, p, ally, *_ = battlefield
+    b, p, ally, enemy, _ = battlefield
+    enemy.pos = (6, 4)  # этот тест проверяет движение вне зоны контроля
     path = [(2, 4), (3, 4), (3, 3)]
     assert b.do_move(p, path)
     assert not b.do_defend(ally)

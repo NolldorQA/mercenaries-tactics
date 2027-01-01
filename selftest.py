@@ -59,7 +59,7 @@ def test_map():
     check("нельзя встать на занятой гекс", all(b.unit_at(h) is None or h == u.pos for h in reach))
     check("стоимость пути <= очкам движения", all(c <= u.type.move for c in reach.values()))
     far = max(reach, key=lambda h: distance(u.pos, h))
-    path = b.map.path(u.pos, far, u.type.move, b.pass_blocked(u))
+    path = b.find_path(u, far)
     check("путь непрерывен", all(distance(path[i], path[i + 1]) == 1 for i in range(len(path) - 1)))
 
 

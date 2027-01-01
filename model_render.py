@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import math
+from fighter_anim import Pose, pose_for
 import pygame
 
 from appearance import FighterLook, SKIN, HAIR_COLOR
@@ -21,23 +23,67 @@ def mix(a, b, amount):
     return tuple(round(x * (1 - amount) + y * amount) for x, y in zip(a, b))
 
 
+PAD_X, PAD_TOP, PAD_BOTTOM = 208, 100, 90
+SCALE = 2
+
+
+def rotate(point, pivot, degrees):
+    if not degrees:
+        return point
+    a = math.radians(degrees)
+    x, y = point[0]-pivot[0], point[1]-pivot[1]
+    return pivot[0] + x*math.cos(a)-y*math.sin(a), pivot[1]+x*math.sin(a)+y*math.cos(a)
+
+
 class Sculptor:
-    def __init__(self):
-        self.s = pygame.Surface(SIZE, pygame.SRCALPHA)
+    def __init__(self, pose=Pose(), padded=False, scale=SCALE):
+        self.pose = pose
+        self.scale = scale
+        self.part = "body"
+        self.padded = padded
+        w, h = SIZE if not padded else (SIZE[0]+2*PAD_X, SIZE[1]+PAD_TOP+PAD_BOTTOM)
+        self.s = pygame.Surface((w*self.scale, h*self.scale), pygame.SRCALPHA)
+
+    def point(self, x, y):
+        pose = self.pose
+        part = self.part
+        if part == "weapon":
+            x, y = rotate((x,y), (194,201), pose.wrist)
+        if part in ("left_arm", "shield"):
+            x, y = rotate((x,y), (74,125), pose.left_arm)
+        if part in ("right_arm", "weapon"):
+            x, y = rotate((x,y), (166,125), pose.right_arm)
+        if part in ("left_leg", "right_leg"):
+            left = part == "left_leg"
+            factor = min(1, max(0, (y-210)/110))
+            x, y = rotate((x,y), (94 if left else 144,216), pose.left_leg if left else pose.right_leg)
+            y += pose.bob*(1-factor) - factor*(pose.left_lift if left else pose.right_lift)
+        else:
+            x += pose.lean * (220-y)/140
+            y += pose.bob
+        if pose.fall:
+            x,y = rotate((x,y), (120,204), 82*pose.fall)
+            y = 204 + (y-204)*(1-.43*pose.fall) + 102*pose.fall
+        if self.padded:
+            x += PAD_X
+            y += PAD_TOP
+        return round(x*self.scale), round(y*self.scale)
 
     def poly(self, color, *pts, line=None):
+        pts = [self.point(*pt) for pt in pts]
         pygame.draw.polygon(self.s, color, pts)
         if line:
-            pygame.draw.polygon(self.s, line, pts, 1)
+            pygame.draw.polygon(self.s, line, pts, self.scale)
 
     def line(self, color, *pts, width=2):
-        pygame.draw.lines(self.s, color, False, pts, width)
+        pygame.draw.lines(self.s, color, False, [self.point(*pt) for pt in pts], width*self.scale)
 
     def disc(self, color, x, y, radius):
-        pygame.draw.circle(self.s, color, (x, y), radius)
+        pygame.draw.circle(self.s, color, self.point(x,y), radius*self.scale)
 
 
 def _weapon(p: Sculptor, kind: str):
+    p.part = "weapon"
     edge, metal, steel, wood = (52, 53, 49), (137, 146, 145), (203, 213, 210), (107, 73, 44)
     P, L = p.poly, p.line
     if kind == "bow":
@@ -98,26 +144,39 @@ def _body(p: Sculptor, look: FighterLook, faction):
     edge, leather, iron = (44, 37, 30), (103, 70, 42), (122, 133, 133)
     cloth = mix(faction, (71, 66, 52), .34)
     # Ноги и сапоги — разные видимые грани.
+    p.part = "left_leg"
     P((74, 65, 53), (72, 205), (115, 209), (112, 262), (101, 300), (72, 300), (68, 257), line=edge)
     P((95, 83, 65), (73, 220), (97, 220), (92, 265), (72, 289))
+    p.part = "right_leg"
     P((65, 58, 48), (122, 210), (166, 205), (172, 261), (163, 302), (134, 303), (123, 266), line=edge)
     P((95, 83, 65), (128, 218), (147, 224), (151, 269), (134, 296))
+    p.part = "left_leg"
     P((62, 47, 34), (69, 269), (104, 271), (102, 310), (93, 320), (60, 320), (60, 309), (70, 299), line=edge)
     P((97, 74, 48), (70, 274), (91, 275), (89, 306), (64, 311), (70, 300))
+    p.part = "right_leg"
     P((62, 47, 34), (134, 274), (167, 270), (163, 301), (177, 309), (178, 320), (134, 320), (130, 308), line=edge)
     P((99, 76, 51), (137, 276), (153, 274), (151, 304), (169, 311), (135, 311))
     for x in (72, 136):
+        p.part = "left_leg" if x == 72 else "right_leg"
         P((137, 112, 66), (x, 276), (x+29, 276), (x+28, 280), (x, 281))
+        # Фасетные наколенники, шнуровка и кожаные накладки.
+        P((112, 93, 66), (x+1,250),(x+22,246),(x+26,254),(x+20,267),(x+3,268),line=edge)
+        L((150,126,84), (x+2,252),(x+20,249),(x+24,254),width=2)
+        for y in (287,294,301):
+            L((151,126,82), (x+5,y),(x+16,y+3),width=1)
     # Руки, рукава, предплечья и перчатки.
+    p.part = "left_arm"
     P(shade(cloth, .8), (78, 109), (55, 121), (42, 151), (49, 177), (69, 172), (78, 147), (91, 126), line=edge)
     P(cloth, (58, 123), (75, 113), (68, 142), (49, 159), (42, 151))
     P(skin, (43, 160), (62, 167), (57, 187), (47, 204), (34, 200), (34, 185), line=edge)
     P(sh, (43, 160), (46, 182), (34, 200), (34, 185))
+    p.part = "right_arm"
     P(shade(cloth, .7), (156, 109), (183, 119), (199, 151), (190, 177), (171, 171), (162, 145), (150, 130), line=edge)
     P(cloth, (165, 114), (182, 123), (190, 153), (177, 147))
     P(skin, (179, 167), (195, 158), (203, 185), (201, 205), (187, 210), (178, 189), line=edge)
     P(sh, (195, 158), (202, 183), (201, 205), (190, 208), (192, 182))
     # Шея, базовая туника, ткань и боковые грани.
+    p.part = "body"
     P(sh, (106, 90), (135, 90), (139, 117), (119, 130), (101, 114), line=edge)
     P(skin, (108, 96), (126, 97), (128, 117), (119, 120), (103, 111))
     P(cloth, (91, 107), (105, 112), (119, 126), (136, 112), (151, 107), (171, 124),
@@ -160,24 +219,50 @@ def _body(p: Sculptor, look: FighterLook, faction):
                 P((155, 164, 160), (82, y), (120, y+6), (160, y), (151, y+11), (120, y+15), (90, y+11), line=edge)
             for pts in [((72, 111), (94, 115), (82, 141), (48, 150), (48, 122)),
                         ((146, 116), (171, 111), (192, 122), (195, 148), (162, 142))]:
+                p.part = "left_arm" if pts[0][0] < 120 else "right_arm"
                 P((151, 163, 160), *pts, line=edge)
+                P((198,205,194), pts[0],pts[1],pts[2],line=None)
+                L((91,105,108), pts[2],pts[3],width=2)
+            p.part = "body"
+        p.part = "left_arm"
         P((165, 177, 171), (42, 165), (62, 169), (54, 188), (34, 181), line=edge)
+        p.part = "right_arm"
         P((116, 130, 130), (177, 170), (197, 162), (201, 183), (182, 190), line=edge)
+    # Фасеты материала, заклёпки и тканевые швы добавляют объём и читаемость.
+    p.part = "body"
+    if e.armor != "cloth":
+        for x,y in ((88,126),(154,126),(91,202),(150,202)):
+            p.disc((52,47,39), x,y,3)
+            p.disc((194,174,119), x-1,y-1,2)
+        if e.armor == "plate":
+            L((215,221,207),(87,122),(106,119),(119,129),width=2)
+            L((80,96,101),(157,127),(159,175),(149,205),width=2)
+    else:
+        L(shade(cloth,1.3),(84,130),(93,165),(89,185),width=2)
+        L(shade(cloth,.64),(144,130),(139,170),(153,194),width=2)
     # Ремень, подсумок, руки и тактическая нашивка.
     P((61, 43, 31), (76, 196), (119, 207), (161, 195), (162, 209), (119, 221), (75, 210), line=edge)
     P((185, 150, 76), (109, 205), (130, 205), (129, 219), (108, 216), line=edge)
     P((73, 57, 39), (114, 209), (125, 209), (124, 215), (114, 214))
     P((94, 65, 41), (137, 208), (156, 206), (163, 226), (143, 231), line=edge)
     P(faction, (90, 127), (101, 129), (101, 142), (95, 147), (89, 141), line=edge)
+    p.part = "left_arm"
     if a.tattoo != "none":
         ink = mix(skin, (35, 69, 71), .78)
         L(ink, (38, 183), (45, 187), (53, 179), width=2)
     # Перчатки перекрывают рукояти.
     P(leather, (30, 192), (45, 190), (55, 201), (47, 212), (32, 211), (27, 203), line=edge)
     P(shade(leather, 1.16), (30, 194), (44, 193), (48, 201), (32, 203))
+    p.part = "right_arm"
     P(leather, (184, 192), (199, 190), (207, 200), (203, 211), (190, 216), (182, 205), line=edge)
     P(shade(leather, 1.16), (185, 194), (199, 193), (203, 201), (185, 204))
+    for pp in ("left_arm","right_arm"):
+        p.part = pp
+        xp = 37 if pp == "left_arm" else 190
+        L((145,105,62),(xp-4,198),(xp+5,201),width=1)
+        L((61,44,32),(xp,204),(xp+5,207),width=2)
     # Голова: волосы сзади, лицо и освещённые грани.
+    p.part = "body"
     if a.hair == "long":
         P(shade(hair, .72), (91, 44), (100, 26), (140, 25), (153, 42), (158, 114), (143, 122), (131, 92), (95, 121), (84, 114), line=edge)
     P(skin, (98, 31), (121, 21), (142, 32), (153, 50), (149, 73), (141, 91), (129, 103), (110, 103), (96, 89), (89, 71), (88, 51), line=edge)
@@ -270,6 +355,7 @@ def _body(p: Sculptor, look: FighterLook, faction):
 def _shield(p: Sculptor, kind: str, faction):
     if kind == "none":
         return
+    p.part = "shield"
     P, L = p.poly, p.line
     rim = (155, 163, 153)
     if kind == "round":
@@ -286,6 +372,7 @@ def _shield(p: Sculptor, kind: str, faction):
         inner = ((19, 157), (85, 157), (82, 188), (68, 214), (53, 230), (37, 215), (21, 188))
     P(rim, *outer, line=(50, 47, 39))
     P(shade(faction, .67), *inner)
+    L((219,223,203), *outer[:4],width=2)
     P(faction, inner[0], inner[1], (53, 183), inner[-1])
     P(shade(faction, .83), inner[1], inner[2], (53, 183))
     P(shade(faction, 1.22), (49, 155), (56, 155), (56, 208), (49, 208))
@@ -306,3 +393,33 @@ def sprite(look: FighterLook, faction: tuple[int, int, int], height: int, flip: 
     width = round(height * SIZE[0] / SIZE[1])
     result = pygame.transform.smoothscale(p.s, (width, height))
     return pygame.transform.flip(result, True, False) if flip else result
+
+
+def _make_animated_sprite(look: FighterLook, faction: tuple[int,int,int], height: int,
+                    flip: bool, state: str, frame: int) -> pygame.Surface:
+    """Кадры кэшируются по внешности, состоянию, фазе, масштабу и направлению."""
+    p = Sculptor(pose_for(state, frame, look.equipment.weapon), padded=True, scale=1 if height <= 128 else SCALE)
+    # Короткие замахи и оружие используют общую точку опоры кисти.
+    _weapon(p, look.equipment.weapon)
+    _body(p, look, faction)
+    _shield(p, look.equipment.shield, faction)
+    w = round((SIZE[0]+2*PAD_X)*height/SIZE[1])
+    h = round((SIZE[1]+PAD_TOP+PAD_BOTTOM)*height/SIZE[1])
+    result = pygame.transform.smoothscale(p.s, (w,h))
+    return pygame.transform.flip(result, True, False) if flip else result
+
+
+# Раздельные лимиты: большие кадры предпросмотра не могут вытеснить
+# игровую последовательность и разрастись до сотен мегабайт.
+_small_frame = lru_cache(maxsize=512)(_make_animated_sprite)
+_preview_frame = lru_cache(maxsize=16)(_make_animated_sprite)
+
+
+def animated_sprite(look, faction, height, flip, state, frame):
+    cache = _small_frame if height <= 128 else _preview_frame
+    return cache(look, faction, height, flip, state, frame)
+
+
+def animation_rect(image: pygame.Surface, height: int, x: float, feet_y: float):
+    return image.get_rect(topleft=(round(x-image.get_width()/2),
+                                   round(feet_y-(PAD_TOP+320)*height/SIZE[1])))

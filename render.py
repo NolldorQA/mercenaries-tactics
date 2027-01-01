@@ -12,9 +12,11 @@ import pygame
 
 import combat
 import config as C
-from hexmap import TERRAINS, center, corners, distance
+from hexmap import TERRAINS, center, corners, distance, neighbors
 from units import Unit
-from model_render import sprite
+from model_render import sprite, animated_sprite, animation_rect
+from fighter_anim import frame_for
+from terrain_render import paint_map
 
 
 def lerp(a, b, t):
@@ -41,6 +43,8 @@ class Renderer:
         self._fonts: dict = {}
         self._log_cache_key = None
         self._log_lines: list = []
+        self._terrain_key = None
+        self._terrain_surface = None
 
     # --- текст --------------------------------------------------------------
     def font(self, size: int, bold: bool = False):
@@ -98,104 +102,92 @@ class Renderer:
 
     # --- поле ---------------------------------------------------------------
     def draw_field(self, battle, hover_hex):
-        pygame.draw.rect(self.canvas, C.C_FIELD_BG, (0, C.HEADER_H, C.FIELD_W, C.WINDOW_H - C.HEADER_H))
+        # Статическая геометрия и декор пересобираются лишь при изменении карты.
+        key = (battle.map, battle.map.seed, tuple(battle.map.terrain.items()))
+        if key != self._terrain_key:
+            self._terrain_surface = paint_map(battle.map)
+            self._terrain_key = key
+        self.canvas.blit(self._terrain_surface, (0, C.HEADER_H), (0, C.HEADER_H, C.FIELD_W, C.WINDOW_H-C.HEADER_H))
         sel = battle.selected
         reach = {}
         targets = set()
         if battle.player_turn and sel and sel.alive and not battle.busy:
             reach = battle.reachable_for(sel)
             targets = {u.uid for u in battle.targets_for(sel)}
-
-        for h in battle.map.all_hexes():
-            t = battle.map.at(h)
-            tint = battle.map.tint[h]
-            base = tuple(max(0, min(255, c + tint)) for c in t.color)
-            pts = corners(h, 0.985)
-            pygame.draw.polygon(self.canvas, base, pts)
-            pygame.draw.polygon(self.canvas, shade(base, 0.72), pts, 1)
-            self.draw_terrain_deco(h, t.key, base)
-
-            if h in reach and h != (sel.pos if sel else None):
-                pygame.draw.polygon(self.fx, (*C.C_MOVE, 46), pts)
-                pygame.draw.polygon(self.fx, (*C.C_MOVE, 110), pts, 2)
-            u = battle.unit_at(h)
-            if u and u.uid in targets:
-                pygame.draw.polygon(self.fx, (*C.C_ATTACK, 52), pts)
-                pygame.draw.polygon(self.fx, (*C.C_ATTACK, 150), pts, 2)
-
-        # превью пути
+        for h in reach:
+            if h != sel.pos:
+                pts = corners(h,.96)
+                pygame.draw.polygon(self.fx, (*C.C_MOVE, 42), pts)
+                pygame.draw.polygon(self.fx, (*C.C_MOVE, 125), pts, 2)
+        for u in battle.units:
+            if u.uid in targets:
+                pts = corners(u.pos,.96)
+                pygame.draw.polygon(self.fx, (*C.C_ATTACK, 55), pts)
+                pygame.draw.polygon(self.fx, (*C.C_ATTACK, 180), pts, 2)
+        hover = battle.unit_at(hover_hex) if hover_hex is not None else None
+        if hover is not None and hover.side == "enemy" and not hover.ranged and battle.player_turn:
+            for h in neighbors(hover.pos):
+                pygame.draw.polygon(self.fx, (224,147,78,125), corners(h,.94), 2)
         if battle.player_turn and sel and sel.can_move and hover_hex in reach and not battle.busy:
-            path = battle.map.path(sel.pos, hover_hex, sel.type.move, battle.pass_blocked(sel))
-            if len(path) > 1:
-                for h in path[1:]:
-                    cx, cy = center(h)
-                    pygame.draw.circle(self.fx, (*C.C_PATH, 190), (int(cx), int(cy)), 4)
-                cx, cy = center(hover_hex)
-                cost = reach[hover_hex]
-                self.text(f"{cost}/{sel.type.move}", cx, cy + 18, 16, C.C_PATH, True, "center", self.fx)
-
+            path = battle.find_path(sel, hover_hex)
+            zoc = battle.enemy_zoc_hexes(sel.side)
+            for old,h in zip(path,path[1:]):
+                x,y=center(h)
+                col=C.C_ATTACK if old in zoc else C.C_PATH
+                pygame.draw.circle(self.fx,(*col,230),(round(x),round(y)),5 if old in zoc else 3)
+            if len(path)>1:
+                x,y=center(hover_hex)
+                self.text(f"{reach[hover_hex]}/{sel.type.move}",x,y+20,16,C.C_PATH,True,"center",self.fx)
+        if (hover is not None and sel and sel.ranged and hover.side != sel.side
+                and distance(sel.pos,hover.pos)<=combat.attack_range(sel,battle)
+                and not battle.map.has_line_of_sight(sel.pos,hover.pos)):
+            a,b=center(sel.pos),center(hover.pos)
+            pygame.draw.line(self.fx, (231,111,74,210),a,b,2)
+            for k in range(1,6):
+                x=lerp(a[0],b[0],k/6); y=lerp(a[1],b[1],k/6)
+                pygame.draw.circle(self.fx,(25,24,21,255),(x,y),4)
         if hover_hex is not None:
-            pygame.draw.polygon(self.fx, (255, 255, 255, 120), corners(hover_hex, 0.985), 2)
-
-        # трупы
-        for h, side, name in battle.corpses:
-            cx, cy = center(h)
-            col = (*shade(C.C_PLAYER_DARK if side == "player" else C.C_ENEMY_DARK, 1.1), 190)
-            pygame.draw.line(self.fx, col, (cx - 11, cy - 9), (cx + 11, cy + 9), 4)
-            pygame.draw.line(self.fx, col, (cx + 11, cy - 9), (cx - 11, cy + 9), 4)
-
-    def draw_terrain_deco(self, h, kind, base):
-        cx, cy = center(h)
-        dark = shade(base, 0.66)
-        light = shade(base, 1.25)
-        if kind == "forest":
-            for dx, dy, s in ((-11, 4, 8), (7, 8, 7), (0, -8, 9)):
-                pygame.draw.polygon(self.canvas, dark,
-                                    [(cx + dx, cy + dy - s), (cx + dx - s * 0.7, cy + dy + s * 0.6),
-                                     (cx + dx + s * 0.7, cy + dy + s * 0.6)])
-        elif kind == "hill":
-            pygame.draw.arc(self.canvas, dark, (cx - 16, cy - 6, 32, 20), 0.2, math.pi - 0.2, 2)
-            pygame.draw.arc(self.canvas, light, (cx - 9, cy - 1, 18, 12), 0.3, math.pi - 0.3, 2)
-        elif kind == "swamp":
-            for i, dy in enumerate((-6, 2, 10)):
-                w = 14 - i * 3
-                pygame.draw.line(self.canvas, dark, (cx - w, cy + dy), (cx + w, cy + dy), 2)
-        elif kind == "rock":
-            pygame.draw.polygon(self.canvas, dark,
-                                [(cx - 14, cy + 8), (cx - 6, cy - 10), (cx + 4, cy - 4), (cx + 13, cy + 9)])
-            pygame.draw.polygon(self.canvas, light,
-                                [(cx - 6, cy - 10), (cx + 4, cy - 4), (cx - 2, cy + 2)])
+            pygame.draw.polygon(self.fx,(255,255,255,145),corners(hover_hex,.985),2)
 
     # --- бойцы --------------------------------------------------------------
     def draw_units(self, battle, hover_hex):
         sel = battle.selected
         targets = {u.uid for u in battle.targets_for(sel)} if (sel and battle.player_turn) else set()
-        for u in sorted(battle.units, key=lambda x: (x.pos[1], x.pos[0])):
+        ordered = sorted(battle.units, key=lambda u: (u.alive, center(u.pos)[1]+u.offset[1], u.uid))
+        for u in ordered:
+            state, frame = frame_for(u, battle)
+            height = 73
             if not u.alive:
+                cx,cy = center(u.pos)
+                image = animated_sprite(u.look,u.color,height,u.facing<0,state,frame)
+                image = image.copy()
+                image.fill((150,145,137,255),special_flags=pygame.BLEND_RGBA_MULT)
+                self.canvas.blit(image,animation_rect(image,height,cx,cy+17))
                 continue
             cx, cy = center(u.pos)
             cx += u.offset[0]
             cy += u.offset[1]
-            ground = (cx - 23, cy + 7, 46, 20)
-            pygame.draw.ellipse(self.canvas, u.dark, ground)
-            pygame.draw.ellipse(self.canvas, u.color, ground, 2)
+            # Мягкая тень + обод фракции на гексе; опора неизменна при смене позы.
+            pygame.draw.ellipse(self.canvas, (38,43,31), (cx-25,cy+6,50,22))
+            pygame.draw.ellipse(self.canvas, u.dark, (cx-22,cy+8,44,17))
+            pygame.draw.ellipse(self.canvas, u.color, (cx-22,cy+8,44,17), 2)
             if sel is u:
                 pygame.draw.ellipse(self.canvas, C.C_GOLD, (cx-27, cy+3, 54, 28), 3)
             if u.uid in targets:
                 pygame.draw.ellipse(self.canvas, C.C_ATTACK, (cx-26, cy+4, 52, 26), 2)
-            model = sprite(u.look, u.color, 64, u.facing < 0)
-            if u.acted or u.flash > 0:
+            model = animated_sprite(u.look, u.color, height, u.facing < 0, state, frame)
+            if (u.acted and state not in ("melee","ranged","guard")) or u.flash > 0:
                 model = model.copy()
-                if u.acted:
+                if u.acted and state not in ("melee","ranged","guard"):
                     model.fill((178, 178, 178, 255), special_flags=pygame.BLEND_RGBA_MULT)
                 if u.flash > 0:
                     glow = int(100 * min(1, u.flash / .35))
                     model.fill((glow, glow, glow, 0), special_flags=pygame.BLEND_RGBA_ADD)
-            self.canvas.blit(model, model.get_rect(midbottom=(round(cx), round(cy + 22))))
+            self.canvas.blit(model, animation_rect(model,height,cx,cy+17))
 
             # здоровье
             bw, bh = 44, 6
-            bx, by = cx - bw / 2, cy - 45
+            bx, by = cx - bw / 2, cy - 53
             pygame.draw.rect(self.canvas, (20, 19, 17), (bx - 1, by - 1, bw + 2, bh + 2), border_radius=3)
             pygame.draw.rect(self.canvas, (58, 55, 50), (bx, by, bw, bh), border_radius=2)
             pygame.draw.rect(self.canvas, hp_color(u.hp_frac), (bx, by, bw * u.hp_frac, bh), border_radius=2)
@@ -209,22 +201,30 @@ class Renderer:
 
             if hover_hex == u.pos:
                 img = self.font(18, True).render(u.name, True, C.C_TEXT)
-                box = img.get_rect(center=(int(cx), int(cy - 58)))
+                box = img.get_rect(center=(int(cx), int(cy - 66)))
                 pygame.draw.rect(self.canvas, (18, 17, 15), box.inflate(10, 4), border_radius=4)
                 pygame.draw.rect(self.canvas, shade(u.color, 1.2), box.inflate(10, 4), 1, border_radius=4)
                 self.canvas.blit(img, box)
 
-        # стрела в полёте
+        # Короткая дуга замаха на ударе и стрела/болт после натяжения.
         a = battle.anim
-        if a is not None and getattr(a, "projectile", False) and 0.12 <= a.t <= a.impact_t:
+        if a is not None and hasattr(a,"att") and not a.projectile and .34 <= a.t <= .58:
+            x,y=center(a.att.pos)
+            xx,yy=center(a.dfn.pos)
+            angle=math.atan2(yy-y,xx-x)
+            points=[(x+30*math.cos(angle+d),y-12+23*math.sin(angle+d)) for d in (-.65,-.3,0,.3,.65)]
+            pygame.draw.lines(self.canvas,(237,219,154),False,points,2)
+        if a is not None and getattr(a, "projectile", False) and 0.36 <= a.t <= a.impact_t:
             ax, ay = center(a.att.pos)
             bx, by = center(a.dfn.pos)
-            t = (a.t - 0.12) / max(0.01, a.impact_t - 0.12)
-            x, y = lerp(ax, bx, t), lerp(ay, by, t) - 18 * math.sin(math.pi * t)
+            t = (a.t - 0.36) / max(0.01, a.impact_t - 0.36)
+            x, y = lerp(ax, bx, t), lerp(ay, by, t) - 15 - 18 * math.sin(math.pi * t)
             ang = math.atan2(by - ay, bx - ax)
             pygame.draw.line(self.canvas, (235, 225, 200),
                              (x - 9 * math.cos(ang), y - 9 * math.sin(ang)),
-                             (x + 9 * math.cos(ang), y + 9 * math.sin(ang)), 3)
+                             (x + 9 * math.cos(ang), y + 9 * math.sin(ang)), 2)
+            tip=(x+9*math.cos(ang),y+9*math.sin(ang))
+            pygame.draw.polygon(self.canvas,(239,237,209),[tip,(x+3*math.cos(ang+.6),y+3*math.sin(ang+.6)),(x+3*math.cos(ang-.6),y+3*math.sin(ang-.6))])
 
     def draw_icon(self, kind, cx, cy, col):
         c = self.canvas
@@ -313,31 +313,31 @@ class Renderer:
         self.text(u.name, x, y, 28, C.C_TEXT, True)
         self.text(u.type.name, x + w, y + 8, 18, u.color, True, "topright")
         y += 30
-        # HP
-        pygame.draw.rect(self.canvas, (52, 49, 44), (x, y, w, 14), border_radius=4)
-        pygame.draw.rect(self.canvas, hp_color(u.hp_frac), (x, y, w * u.hp_frac, 14), border_radius=4)
-        self.text(f"{u.hp} / {u.max_hp}", x + w / 2, y + 7, 16, (18, 18, 16), True, "center")
-        y += 22
-        st = u.status_text()
-        st_col = C.C_HP_GOOD if st == "готов" else (C.C_GOLD if st == "переместился" else C.C_MUTED)
-        pygame.draw.rect(self.canvas, shade(st_col, 0.35), (x, y, 118, 20), border_radius=10)
-        self.text(st, x + 59, y + 10, 16, shade(st_col, 1.5), True, "center")
-        if u.defending:
-            pygame.draw.rect(self.canvas, shade(C.C_MOVE, 0.35), (x + 126, y, 110, 20), border_radius=10)
-            self.text("в стойке", x + 181, y + 10, 16, shade(C.C_MOVE, 1.6), True, "center")
-        y += 28
-        t = u.type
-        rows = [("Атака", f"{t.hit}%"), ("Защита", f"{t.defense}"),
-                ("Урон", f"{t.dmg[0]}–{t.dmg[1]}"), ("Движение", f"{t.move}"),
-                ("Дальность", f"{t.rng}"), ("Убито", f"{u.kills}")]
-        for i, (k, v) in enumerate(rows):
-            col = i % 2
-            row = i // 2
-            cx = x + col * (w // 2)
-            cy = y + row * 20
-            self.text(k, cx, cy, 17, C.C_MUTED)
-            self.text(v, cx + w // 2 - 12, cy, 17, C.C_TEXT, True, "topright")
-        y += 3 * 20 + 4
+        card_top = y
+        pygame.draw.rect(self.canvas,(43,45,37),(x,y,76,108),border_radius=5)
+        pygame.draw.rect(self.canvas,C.C_PANEL_EDGE,(x,y,76,108),1,border_radius=5)
+        pygame.draw.ellipse(self.canvas,u.dark,(x+9,y+87,58,14))
+        image = sprite(u.look,u.color,103)
+        self.canvas.blit(image,image.get_rect(midbottom=(x+38,y+104)))
+        x0=x+86
+        ww=w-86
+        pygame.draw.rect(self.canvas,(52,49,44),(x0,y,ww,14),border_radius=4)
+        pygame.draw.rect(self.canvas,hp_color(u.hp_frac),(x0,y,ww*u.hp_frac,14),border_radius=4)
+        self.text(f"{u.hp} / {u.max_hp}",x0+ww/2,y+7,16,(18,18,16),True,"center")
+        y+=22
+        st=u.status_text()
+        st_col=C.C_HP_GOOD if st=="готов" else C.C_MUTED
+        self.text(st + (" · стойка" if u.defending else ""),x0,y,18,st_col,True)
+        y+=26
+        t=u.type
+        rows=[("Атака",f"{t.hit}%"),("Защ.",str(t.defense)),("Урон",f"{t.dmg[0]}–{t.dmg[1]}"),
+              ("Ход",str(t.move)),("Дальн.",str(combat.attack_range(u,battle))),("Убито",str(u.kills))]
+        for i,(k,v) in enumerate(rows):
+            col=i%2; row=i//2
+            xx=x0+col*(ww//2)+(5 if col else 0); yy=y+row*20
+            self.text(k,xx,yy,15,C.C_MUTED)
+            self.text(v,xx+ww//2-(10 if col else 12),yy,16,C.C_TEXT,True,"topright")
+        y=card_top+112
         for line in self.wrap(t.desc, 16, w)[:2]:
             self.text(line, x, y, 16, shade(C.C_MUTED, 1.05))
             y += 17
@@ -350,15 +350,17 @@ class Renderer:
         target = battle.unit_at(hover_hex) if hover_hex else None
         if sel and target and target.side != sel.side:
             chance = combat.hit_chance(sel, target, battle)
-            can = combat.in_range(sel, target) and sel.can_act
+            can = combat.in_range(sel, target, battle) and sel.can_act
             self.text("ЦЕЛЬ: " + target.name, x, y, 18, C.C_ENEMY, True)
             self.text(f"{target.hp}/{target.max_hp} HP", x + w, y, 17, C.C_MUTED, anchor="topright")
             y += 24
             col = C.C_HP_GOOD if chance >= 65 else (C.C_HP_MID if chance >= 40 else C.C_HP_BAD)
-            self.text(f"{chance}%", x, y, 40, col, True)
-            self.text("шанс попадания", x + 92, y + 6, 16, C.C_MUTED)
+            self.text(f"{chance}%" if can else "—", x, y, 40, col if can else C.C_MUTED, True)
+            self.text("шанс попадания" if can else "атака недоступна", x + 92, y + 6, 16, C.C_MUTED)
             lo, hi = sel.type.dmg
-            self.text(f"урон {lo}–{hi}" + ("" if can else "  (не достать)"), x + 92, y + 24, 17,
+            blocked = sel.ranged and distance(sel.pos,target.pos)<=combat.attack_range(sel,battle) and not battle.map.has_line_of_sight(sel.pos,target.pos)
+            reason = "скала мешает" if blocked else "не достать" if not combat.in_range(sel,target,battle) else "уже походил"
+            self.text(f"урон {lo}–{hi}" + ("" if can else " · "+reason), x + 92, y + 24, 16,
                       C.C_TEXT if can else C.C_MUTED)
             y += 48
             for name, val in combat.modifiers(sel, target, battle)[:5]:
@@ -367,10 +369,10 @@ class Renderer:
                           C.C_HP_GOOD if val > 0 else C.C_HP_BAD, True, "topright")
                 y += 17
             y += 3
-            if combat.in_range(target, sel):
+            if combat.in_range(target, sel, battle):
                 lo2, hi2 = target.type.dmg
                 back = combat.hit_chance(target, sel, battle)
-                self.text(f"Ответный удар: {lo2}–{hi2} при {back}%", x, y, 16, shade(C.C_ENEMY, 1.25))
+                self.text(f"Враг достаёт: {lo2}–{hi2} при {back}%", x, y, 16, shade(C.C_ENEMY, 1.25))
             else:
                 self.text("До тебя не достаёт", x, y, 16, C.C_MUTED)
             y += 17
@@ -391,8 +393,8 @@ class Renderer:
                 y += 19
             y += 4
         hints = ["Наведи на врага — увидишь шанс попадания.",
-                 "Окружай: каждый союзник рядом с целью даёт +10%.",
-                 "Лес и холм укрывают, топь подставляет."]
+                 "Красные точки пути — риск перехвата.",
+                 "Скалы закрывают выстрел. Холм даёт стрелку +1 к дальности."]
         for hnt in hints:
             for line in self.wrap(hnt, 16, w):
                 self.text(line, x, y, 16, shade(C.C_MUTED, 0.95))
@@ -426,7 +428,7 @@ class Renderer:
         self.text("ЖУРНАЛ БОЯ", x, y, 16, C.C_MUTED, True)
         y += 20
         bottom = C.WINDOW_H - 12
-        key = (len(battle.log), battle.log[-1][0] if battle.log else "", w, y)
+        key = (id(battle), battle.log_seq, w, y)
         if key != self._log_cache_key:
             lines = []
             for txt, col in battle.log[-14:]:
@@ -470,7 +472,7 @@ class Renderer:
         veil = pygame.Surface((C.WINDOW_W, C.WINDOW_H), pygame.SRCALPHA)
         veil.fill((10, 9, 8, 210))
         self.canvas.blit(veil, (0, 0))
-        box = pygame.Rect(0, 0, 720, 520)
+        box = pygame.Rect(0, 0, 780, 570)
         box.center = (C.WINDOW_W // 2, C.WINDOW_H // 2)
         pygame.draw.rect(self.canvas, C.C_PANEL, box, border_radius=10)
         pygame.draw.rect(self.canvas, C.C_PANEL_EDGE, box, 2, border_radius=10)
@@ -482,7 +484,10 @@ class Renderer:
             "",
             "Атака: шанс = атака − защита цели − укрытие − стойка + окружение.",
             "Окружение: +10% за каждого союзника рядом с целью (кроме первого), максимум +20%.",
-            "Лучник бьёт на 3 гекса, но враг вплотную сбивает прицел (−25%).",
+            "Лучник бьёт на 3 гекса (с холма — 4), враг рядом сбивает прицел (−25%).",
+            "Скалы закрывают линию выстрела.",
+            "Выход из зоны контроля ближнего бойца: +1 ОД и риск перехвата.",
+            "Попадание свободным ударом (+10% точности) прерывает движение.",
             "Бросок 1–5 — крит (урон ×1.5). Шанс всегда в пределах 10–95%.",
             "",
             "Местность: лес +15 защиты, холм +10 защиты и +5 атаки, топь −10 защиты.",
@@ -495,6 +500,6 @@ class Renderer:
         for ln in lines:
             if ln:
                 self.text(ln, box.x + 36, y, 20, C.C_TEXT)
-            y += 26
+            y += 25
         self.text("H / Esc — закрыть", box.centerx, box.bottom - 30, 20, C.C_GOLD, True, "center")
 

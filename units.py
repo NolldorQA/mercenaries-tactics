@@ -81,6 +81,7 @@ class Unit:
     facing: int = 1
     tags: list = field(default_factory=list)
     look: FighterLook | None = None
+    reaction_t: float = 0.0
 
     def __post_init__(self):
         self.hp = self.type.hp if self.hp is None else max(0, min(self.hp, self.type.hp))

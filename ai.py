@@ -1,16 +1,26 @@
-# -*- coding: utf-8 -*-
-"""Простой ИИ бандитов (и автопилот для братьев в режиме демо).
-
-Логика: перебрать все гексы, куда можно дойти, и оценить каждый
-«ожидаемым уроном + позиция - опасность». Никакого планирования наперёд.
-"""
+"""ИИ оценивает выстрелы, позиции, угрозу перехвата и прикрытие."""
 from __future__ import annotations
 
 import combat
+import config as C
 from hexmap import distance
 
 
-def _attack_score(unit, target, h, cost, battle) -> float:
+def _route_risk(unit, path, battle):
+    old = unit.pos
+    risk = 0.0
+    try:
+        for h in path[:-1]:
+            unit.pos = h
+            for attacker in battle.zoc_holders_at(h, unit.side):
+                chance = combat.hit_chance(attacker, unit, battle, C.ZOC_HIT_BONUS) / 100
+                risk += chance * (combat.avg_damage(attacker) + (14 if unit.hp <= attacker.type.dmg[1] else 6))
+    finally:
+        unit.pos = old
+    return risk
+
+
+def _attack_score(unit, target, h, cost, battle):
     old = unit.pos
     unit.pos = h
     try:
@@ -18,74 +28,74 @@ def _attack_score(unit, target, h, cost, battle) -> float:
     finally:
         unit.pos = old
     lo, hi = unit.type.dmg
-    ev = chance / 100.0 * (lo + hi) / 2
-    score = ev
-    if target.hp <= hi:                       # шанс добить
-        score += 26 * chance / 100.0
-    score += (1.0 - target.hp_frac) * 10      # добиваем раненых
+    score = chance / 100 * (lo + hi) / 2
+    if target.hp <= hi:
+        score += 26 * chance / 100
+    score += (1 - target.hp_frac) * 10
     if target.ranged:
-        score += 6                            # выносим стрелков
-    if target.type.key == "chief":
+        score += 6
+    if target.type.key in ("chief", "veteran"):
         score += 4
     terr = battle.map.at(h)
-    score += terr.def_bonus * 0.25 + terr.atk_bonus * 0.2
-    enemies = [e for e in battle.units if e.alive and e.side != unit.side]
-    danger = sum(1 for e in enemies if distance(h, e.pos) == 1)
-    score -= danger * (4.0 if unit.ranged else 1.2)
-    if unit.ranged and 2 <= distance(h, target.pos) <= 3:
-        score += 4
-    score -= cost * 0.3
-    return score
-
-
-def _approach_score(unit, h, cost, battle) -> float:
-    enemies = [e for e in battle.units if e.alive and e.side != unit.side]
-    if not enemies:
-        return -999.0
-    dists = [distance(h, e.pos) for e in enemies]
+    score += terr.def_bonus * .25 + terr.atk_bonus * .2
+    engaged = [e for e in battle.units if e.alive and e.side != unit.side and distance(h, e.pos) == 1]
     if unit.ranged:
-        want = min(abs(d - 2) for d in dists)     # держим дистанцию 2
+        score -= len(engaged) * 7
+        if 2 <= distance(h, target.pos) <= combat.attack_range(unit, battle, h):
+            score += 4
+        if terr.key == "hill":
+            score += 4
     else:
-        want = min(dists) - 1                     # вплотную
+        score += sum(4 for e in engaged if e.ranged)
+        score -= max(0, len(engaged) - 1) * 2
+    return score - cost * .3
+
+
+def _approach_score(unit, h, cost, battle, enemies):
+    dists = [distance(h, e.pos) for e in enemies]
+    closest = min(dists)
+    # Без доступной атаки важнее продолжить сближение, чем стоять за скалой.
+    want = min(abs(d - 2) for d in dists) if unit.ranged else closest - 1
     terr = battle.map.at(h)
-    danger = sum(1 for d in dists if d == 1)
-    return -want * 5.0 + terr.def_bonus * 0.3 - danger * (3.0 if unit.ranged else 0.5) - cost * 0.2
+    sight = any(battle.map.has_line_of_sight(h, e.pos) for e in enemies) if unit.ranged else True
+    return (-want * 6 + terr.def_bonus * .2 - cost * .2
+            - sum(d == 1 for d in dists) * (3 if unit.ranged else .5)
+            + (2 if sight else -4))
 
 
 def plan(unit, battle) -> list:
-    """Вернуть сценарий хода: [('move', path), ('attack', target) | ('defend', None)]."""
-    reach = battle.reachable_for(unit)
     enemies = [e for e in battle.units if e.alive and e.side != unit.side]
     if not enemies:
         return [("defend", None)]
+    reach = battle.reachable_for(unit)
+    # Один поиск пути на актёра вместо Дейкстры на каждый кандидат.
+    if unit.can_move:
+        _, prev = battle.map.movement_field(unit.pos, unit.type.move, battle.pass_blocked(unit),
+                                            battle.enemy_zoc_hexes(unit.side))
+    else:
+        prev = {}
 
+    def route(h):
+        chain = [h]
+        while chain[-1] != unit.pos:
+            chain.append(prev[chain[-1]])
+        return chain[::-1]
+
+    paths = {h: route(h) for h in reach}
+    risks = {h: _route_risk(unit, path, battle) for h, path in paths.items()}
     best_attack = None
     for h, cost in reach.items():
         for target in enemies:
-            if distance(h, target.pos) <= unit.type.rng:
-                s = _attack_score(unit, target, h, cost, battle) + battle.rng.uniform(0, 2)
-                if best_attack is None or s > best_attack[0]:
-                    best_attack = (s, h, target)
-
-    steps: list = []
+            if combat.can_attack_from(unit, h, target.pos, battle):
+                score = _attack_score(unit, target, h, cost, battle) - risks[h] * 1.35 + battle.rng.uniform(0, 2)
+                if best_attack is None or score > best_attack[0]:
+                    best_attack = (score, h, target)
     if best_attack:
         _, h, target = best_attack
-        if h != unit.pos:
-            path = battle.map.path(unit.pos, h, unit.type.move, battle.pass_blocked(unit))
-            if len(path) > 1:
-                steps.append(("move", path))
-        steps.append(("attack", target))
-        return steps
+        return ([("move", paths[h])] if h != unit.pos else []) + [("attack", target)]
 
-    best_pos = None
-    for h, cost in reach.items():
-        s = _approach_score(unit, h, cost, battle) + battle.rng.uniform(0, 1.5)
-        if best_pos is None or s > best_pos[0]:
-            best_pos = (s, h)
-    h = best_pos[1]
-    if h != unit.pos:
-        path = battle.map.path(unit.pos, h, unit.type.move, battle.pass_blocked(unit))
-        if len(path) > 1:
-            steps.append(("move", path))
-    steps.append(("defend", None))
-    return steps
+    # Если не можем атаковать, не позволяем штрафу за угрозу полностью заблокировать движение.
+    candidates = [h for h in reach if h != unit.pos] or [unit.pos]
+    h = max(candidates, key=lambda p: _approach_score(unit, p, reach[p], battle, enemies)
+            - min(8, risks[p] * .25) + battle.rng.uniform(0, 1.5))
+    return ([("move", paths[h])] if h != unit.pos else []) + [("defend", None)]
