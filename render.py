@@ -11,6 +11,8 @@ import math
 import pygame
 
 import combat
+import morale
+from appearance import label
 import config as C
 from hexmap import TERRAINS, center, corners, distance, neighbors
 from units import Unit
@@ -111,7 +113,7 @@ class Renderer:
         sel = battle.selected
         reach = {}
         targets = set()
-        if battle.player_turn and sel and sel.alive and not battle.busy:
+        if battle.player_turn and sel and sel.active and not battle.busy:
             reach = battle.reachable_for(sel)
             targets = {u.uid for u in battle.targets_for(sel)}
         for h in reach:
@@ -125,7 +127,7 @@ class Renderer:
                 pygame.draw.polygon(self.fx, (*C.C_ATTACK, 55), pts)
                 pygame.draw.polygon(self.fx, (*C.C_ATTACK, 180), pts, 2)
         hover = battle.unit_at(hover_hex) if hover_hex is not None else None
-        if hover is not None and hover.side == "enemy" and not hover.ranged and battle.player_turn:
+        if hover is not None and hover.side == "enemy" and not hover.ranged and not hover.fleeing and battle.player_turn:
             for h in neighbors(hover.pos):
                 pygame.draw.polygon(self.fx, (224,147,78,125), corners(h,.94), 2)
         if battle.player_turn and sel and sel.can_move and hover_hex in reach and not battle.busy:
@@ -137,8 +139,8 @@ class Renderer:
                 pygame.draw.circle(self.fx,(*col,230),(round(x),round(y)),5 if old in zoc else 3)
             if len(path)>1:
                 x,y=center(hover_hex)
-                self.text(f"{reach[hover_hex]}/{sel.type.move}",x,y+20,16,C.C_PATH,True,"center",self.fx)
-        if (hover is not None and sel and sel.ranged and hover.side != sel.side
+                self.text(f"{reach[hover_hex]}/{sel.loadout.move}",x,y+20,16,C.C_PATH,True,"center",self.fx)
+        if (hover is not None and sel and hover.side != sel.side
                 and distance(sel.pos,hover.pos)<=combat.attack_range(sel,battle)
                 and not battle.map.has_line_of_sight(sel.pos,hover.pos)):
             a,b=center(sel.pos),center(hover.pos)
@@ -155,6 +157,8 @@ class Renderer:
         targets = {u.uid for u in battle.targets_for(sel)} if (sel and battle.player_turn) else set()
         ordered = sorted(battle.units, key=lambda u: (u.alive, center(u.pos)[1]+u.offset[1], u.uid))
         for u in ordered:
+            if u.escaped:
+                continue
             state, frame = frame_for(u, battle)
             height = 73
             if not u.alive:
@@ -192,6 +196,19 @@ class Renderer:
             pygame.draw.rect(self.canvas, (58, 55, 50), (bx, by, bw, bh), border_radius=2)
             pygame.draw.rect(self.canvas, hp_color(u.hp_frac), (bx, by, bw * u.hp_frac, bh), border_radius=2)
 
+            # Две зоны брони: голубая полоса корпуса и светлая полоса головы.
+            for i,(current,maximum,col) in enumerate(((u.body_armor,u.loadout.body,(117,165,186)),
+                                                     (u.head_armor,u.loadout.head,(208,193,140)))):
+                if maximum:
+                    xx=bx+i*23
+                    pygame.draw.rect(self.canvas,(40,43,42),(xx,by-6,21,4),border_radius=1)
+                    pygame.draw.rect(self.canvas,col,(xx,by-6,21*current/maximum,4),border_radius=1)
+            if u.morale != 0:
+                mood_col = C.C_GOLD if u.morale>0 else C.C_HP_MID if u.morale==-1 else C.C_HP_BAD
+                mark = "+" if u.morale>0 else "!" if u.morale==-1 else "!!" if u.morale==-2 else "Б"
+                pygame.draw.circle(self.canvas,(32,28,24),(round(cx+24),round(cy-21)),9)
+                pygame.draw.circle(self.canvas,mood_col,(round(cx+24),round(cy-21)),9,1)
+                self.text(mark,cx+24,cy-21,15,mood_col,True,"center")
             if u.defending:
                 pygame.draw.circle(self.canvas, C.C_MOVE, (int(cx + 16), int(cy + 14)), 7)
                 pygame.draw.circle(self.canvas, (20, 30, 45), (int(cx + 16), int(cy + 14)), 7, 2)
@@ -306,42 +323,48 @@ class Renderer:
     def draw_unit_card(self, battle, x, y, w):
         u = battle.selected
         self.text("БОЕЦ", x, y, 16, C.C_MUTED, True)
-        y += 20
+        y+=20
         if u is None:
-            self.text("никто не выбран", x, y + 6, 20, C.C_MUTED)
-            return y + 44
-        self.text(u.name, x, y, 28, C.C_TEXT, True)
-        self.text(u.type.name, x + w, y + 8, 18, u.color, True, "topright")
-        y += 30
-        card_top = y
-        pygame.draw.rect(self.canvas,(43,45,37),(x,y,76,108),border_radius=5)
-        pygame.draw.rect(self.canvas,C.C_PANEL_EDGE,(x,y,76,108),1,border_radius=5)
-        pygame.draw.ellipse(self.canvas,u.dark,(x+9,y+87,58,14))
-        image = sprite(u.look,u.color,103)
-        self.canvas.blit(image,image.get_rect(midbottom=(x+38,y+104)))
-        x0=x+86
-        ww=w-86
-        pygame.draw.rect(self.canvas,(52,49,44),(x0,y,ww,14),border_radius=4)
-        pygame.draw.rect(self.canvas,hp_color(u.hp_frac),(x0,y,ww*u.hp_frac,14),border_radius=4)
-        self.text(f"{u.hp} / {u.max_hp}",x0+ww/2,y+7,16,(18,18,16),True,"center")
-        y+=22
-        st=u.status_text()
-        st_col=C.C_HP_GOOD if st=="готов" else C.C_MUTED
-        self.text(st + (" · стойка" if u.defending else ""),x0,y,18,st_col,True)
-        y+=26
-        t=u.type
-        rows=[("Атака",f"{t.hit}%"),("Защ.",str(t.defense)),("Урон",f"{t.dmg[0]}–{t.dmg[1]}"),
-              ("Ход",str(t.move)),("Дальн.",str(combat.attack_range(u,battle))),("Убито",str(u.kills))]
+            self.text("никто не выбран", x, y+6, 20,C.C_MUTED)
+            return y+44
+        self.text(u.name,x,y,28,C.C_TEXT,True)
+        self.text(u.type.name,x+w,y+8,18,u.color,True,"topright")
+        y+=30
+        top=y
+        pygame.draw.rect(self.canvas,(43,45,37),(x,y,76,126),border_radius=5)
+        pygame.draw.rect(self.canvas,C.C_PANEL_EDGE,(x,y,76,126),1,border_radius=5)
+        pygame.draw.ellipse(self.canvas,u.dark,(x+9,y+103,58,14))
+        image=sprite(u.look,u.color,103)
+        self.canvas.blit(image,image.get_rect(midbottom=(x+38,y+119)))
+        if u.leader:
+            self.text("ЛИДЕР",x+38,y+9,15,C.C_GOLD,True,"center")
+        x0=x+86; ww=w-86
+        def bar(title,val,maximum,col,yy):
+            self.text(title,x0,yy+1,15,C.C_MUTED,True)
+            left=x0+46; width=ww-46
+            pygame.draw.rect(self.canvas,(52,49,44),(left,yy,width,12),border_radius=3)
+            if maximum:
+                pygame.draw.rect(self.canvas,col,(left,yy,width*val/maximum,12),border_radius=3)
+            self.text(f"{val}/{maximum}" if maximum else "нет",left+width/2,yy+6,15,C.C_TEXT,True,"center")
+        stats=u.loadout
+        bar("HP",u.hp,u.max_hp,hp_color(u.hp_frac),y)
+        bar("Броня",u.body_armor,stats.body,(86,133,158),y+17)
+        bar("Шлем",u.head_armor,stats.head,(139,125,83),y+34)
+        mood_col=C.C_GOLD if u.morale>0 else C.C_HP_GOOD if u.morale==0 else C.C_HP_MID if u.morale==-1 else C.C_HP_BAD
+        self.text(morale.label(u.morale)+" · "+str(u.type.resolve)+"%",x0,y+52,17,mood_col,True)
+        self.text(u.status_text()+(" · стойка" if u.defending else ""),x0,y+69,16,C.C_MUTED)
+        rows=[("Атака",str(stats.hit+morale.hit_mod(u))+"%"),("Защ.",str(stats.defense+morale.def_mod(u))),
+              ("Урон",f"{stats.damage[0]}–{stats.damage[1]}"),("Ход",str(stats.move))]
         for i,(k,v) in enumerate(rows):
             col=i%2; row=i//2
-            xx=x0+col*(ww//2)+(5 if col else 0); yy=y+row*20
+            xx=x0+col*(ww//2)+(5 if col else 0); yy=y+86+row*18
             self.text(k,xx,yy,15,C.C_MUTED)
             self.text(v,xx+ww//2-(10 if col else 12),yy,16,C.C_TEXT,True,"topright")
-        y=card_top+112
-        for line in self.wrap(t.desc, 16, w)[:2]:
-            self.text(line, x, y, 16, shade(C.C_MUTED, 1.05))
-            y += 17
-        return y
+        y=top+132
+        self.text(f"{label('weapon',u.look.equipment.weapon)} · дальн. {combat.attack_range(u,battle)} · проб. {stats.pierce}%",x,y,17,C.C_TEXT)
+        y+=18
+        self.text(f"Вес {stats.weight} · стойка +{stats.guard} · убито {u.kills}",x,y,16,C.C_MUTED)
+        return y+17
 
     def draw_target_block(self, battle, hover_hex, x, y, w):
         self._divider(x, y, w)
@@ -357,20 +380,29 @@ class Renderer:
             col = C.C_HP_GOOD if chance >= 65 else (C.C_HP_MID if chance >= 40 else C.C_HP_BAD)
             self.text(f"{chance}%" if can else "—", x, y, 40, col if can else C.C_MUTED, True)
             self.text("шанс попадания" if can else "атака недоступна", x + 92, y + 6, 16, C.C_MUTED)
-            lo, hi = sel.type.dmg
-            blocked = sel.ranged and distance(sel.pos,target.pos)<=combat.attack_range(sel,battle) and not battle.map.has_line_of_sight(sel.pos,target.pos)
+            lo, hi = combat.damage_preview(sel, target)
+            blocked = distance(sel.pos,target.pos)<=combat.attack_range(sel,battle) and not battle.map.has_line_of_sight(sel.pos,target.pos)
             reason = "скала мешает" if blocked else "не достать" if not combat.in_range(sel,target,battle) else "уже походил"
-            self.text(f"урон {lo}–{hi}" + ("" if can else " · "+reason), x + 92, y + 24, 16,
+            self.text(f"HP −{lo}…{hi}" if can else reason, x + 92, y + 24, 16,
                       C.C_TEXT if can else C.C_MUTED)
             y += 48
-            for name, val in combat.modifiers(sel, target, battle)[:5]:
+            self.text(f"Броня {target.body_armor}/{target.loadout.body} · шлем {target.head_armor}/{target.loadout.head}",x,y,16,C.C_MUTED)
+            y += 17
+            self.text("Дух: "+morale.label(target.morale) + (" · лидер" if target.leader else ""),x,y,16,C.C_MUTED)
+            y += 17
+            mods = combat.modifiers(sel, target, battle)
+            if len(mods) > 6:
+                mods = mods[:5] + [("Прочие модификаторы", sum(v for _,v in mods[5:]))]
+            for name, val in mods:
                 self.text(name, x, y, 16, C.C_MUTED)
                 self.text(f"{val:+d}", x + w, y, 16,
                           C.C_HP_GOOD if val > 0 else C.C_HP_BAD, True, "topright")
                 y += 17
             y += 3
-            if combat.in_range(target, sel, battle):
-                lo2, hi2 = target.type.dmg
+            if target.fleeing:
+                self.text("Цель в панике — не атакует и не держит ZoC",x,y,16,C.C_HP_BAD)
+            elif combat.in_range(target, sel, battle):
+                lo2, hi2 = combat.damage_preview(target, sel)
                 back = combat.hit_chance(target, sel, battle)
                 self.text(f"Враг достаёт: {lo2}–{hi2} при {back}%", x, y, 16, shade(C.C_ENEMY, 1.25))
             else:
@@ -394,7 +426,8 @@ class Renderer:
             y += 4
         hints = ["Наведи на врага — увидишь шанс попадания.",
                  "Красные точки пути — риск перехвата.",
-                 "Скалы закрывают выстрел. Холм даёт стрелку +1 к дальности."]
+                 "Скалы закрывают выстрел. Холм даёт стрелку +1 к дальности.",
+                 "Лидер рядом поддерживает стойкость. Броня изнашивается."]
         for hnt in hints:
             for line in self.wrap(hnt, 16, w):
                 self.text(line, x, y, 16, shade(C.C_MUTED, 0.95))
@@ -407,17 +440,17 @@ class Renderer:
         self.text("ОТРЯД", x, y, 16, C.C_MUTED, True)
         y += 20
         for u in [u for u in battle.units if u.side == "player"]:
-            col = u.color if u.alive else (70, 68, 64)
+            col = u.color if u.active else (70, 68, 64)
             pygame.draw.circle(self.canvas, col, (x + 6, y + 8), 6)
-            name_col = C.C_TEXT if u.alive else (100, 97, 92)
+            name_col = C.C_TEXT if u.active else (100, 97, 92)
             self.text(u.name, x + 18, y, 18, name_col, battle.selected is u)
             bw = 74
-            bx = x + w - bw - 46
+            bx = x + w - bw - 90
             pygame.draw.rect(self.canvas, (52, 49, 44), (bx, y + 5, bw, 7), border_radius=3)
-            if u.alive:
+            if u.active:
                 pygame.draw.rect(self.canvas, hp_color(u.hp_frac), (bx, y + 5, bw * u.hp_frac, 7), border_radius=3)
-            st = u.status_text()
-            st_col = C.C_HP_GOOD if st == "готов" else (C.C_GOLD if st == "переместился" else C.C_MUTED)
+            st = u.status_text() if not u.active or u.morale==0 else morale.label(u.morale)
+            st_col = C.C_HP_BAD if u.fleeing else C.C_HP_MID if u.morale<0 and u.active else C.C_GOLD if u.morale>0 and u.active else C.C_HP_GOOD if st == "готов" else (C.C_GOLD if st == "переместился" else C.C_MUTED)
             self.text(st, x + w, y, 15, st_col, anchor="topright")
             y += 22
         return y
@@ -450,17 +483,21 @@ class Renderer:
         title = "ПОБЕДА" if win else "ПОРАЖЕНИЕ"
         col = C.C_GOLD if win else C.C_HP_BAD
         cx = C.WINDOW_W // 2
-        box = pygame.Rect(0, 0, 560, 320)
+        box = pygame.Rect(0, 0, 560, 409)
         box.center = (cx, C.WINDOW_H // 2)
         pygame.draw.rect(self.canvas, C.C_PANEL, box, border_radius=10)
         pygame.draw.rect(self.canvas, shade(col, 0.7), box, 2, border_radius=10)
         self.text(title, cx, box.y + 46, 56, col, True, "center")
-        sub = "Банда разбита. Тракт свободен." if win else "Отряд перебит. Никто не напишет об этом."
+        if battle.end_reason in ("rout","escape"):
+            sub = "Противник разгромлен и отступает." if win else "Отряд сломлен и отступает."
+        else:
+            sub = "Банда разбита. Тракт свободен." if win else "Отряд перебит."
         self.text(sub, cx, box.y + 92, 20, C.C_MUTED, anchor="center")
         s = battle.stats
         rows = [("Раундов", s["rounds"]), ("Убито бандитов", s["kills"]),
-                ("Потеряно братьев", s["losses"]), ("Нанесено урона", s["dealt"]),
-                ("Получено урона", s["taken"])]
+                ("Потеряно братьев", s["losses"]), ("Ушли с поля (братья / банда)", f"{s['fled_player']} / {s['fled_enemy']}"),
+                ("Нанесено HP / броне", f"{s['dealt']} / {s['armor_dealt']}"),
+                ("Получено HP / броне", f"{s['taken']} / {s['armor_taken']}")]
         y = box.y + 130
         for k, v in rows:
             self.text(k, box.x + 60, y, 20, C.C_MUTED)
@@ -472,34 +509,34 @@ class Renderer:
         veil = pygame.Surface((C.WINDOW_W, C.WINDOW_H), pygame.SRCALPHA)
         veil.fill((10, 9, 8, 210))
         self.canvas.blit(veil, (0, 0))
-        box = pygame.Rect(0, 0, 780, 570)
+        box = pygame.Rect(0, 0, 840, 610)
         box.center = (C.WINDOW_W // 2, C.WINDOW_H // 2)
         pygame.draw.rect(self.canvas, C.C_PANEL, box, border_radius=10)
         pygame.draw.rect(self.canvas, C.C_PANEL_EDGE, box, 2, border_radius=10)
         self.text("ПРАВИЛА ЗА 30 СЕКУНД", box.centerx, box.y + 34, 34, C.C_GOLD, True, "center")
         lines = [
-            "Ход стороны: сначала все братья, потом все бандиты.",
-            "Каждый боец за ход: один раз переместиться и один раз действовать.",
-            "Действие — атака или стойка. Атака/стойка завершает ход бойца.",
+            "Ход стороны: по одному перемещению и действию (атака или стойка).",
+            "Характеристики зависят от оружия, щита, шлема и веса комплекта.",
+            "Лук — 3 гекса, арбалет — 4, копьё — 2; стрелки с холма получают +1.",
+            "Скалы блокируют атаки дальше соседнего гекса. Враг рядом мешает стрелять.",
             "",
-            "Атака: шанс = атака − защита цели − укрытие − стойка + окружение.",
-            "Окружение: +10% за каждого союзника рядом с целью (кроме первого), максимум +20%.",
-            "Лучник бьёт на 3 гекса (с холма — 4), враг рядом сбивает прицел (−25%).",
-            "Скалы закрывают линию выстрела.",
-            "Выход из зоны контроля ближнего бойца: +1 ОД и риск перехвата.",
-            "Попадание свободным ударом (+10% точности) прерывает движение.",
-            "Бросок 1–5 — крит (урон ×1.5). Шанс всегда в пределах 10–95%.",
+            "Урон делится на HP и износ брони. Часть урона проходит сквозь защиту.",
+            "20% обычных попаданий и каждый критический удар приходятся в голову.",
+            "Шлем и доспех теряют прочность отдельно. Разбитая броня не поглощает урон.",
             "",
-            "Местность: лес +15 защиты, холм +10 защиты и +5 атаки, топь −10 защиты.",
-            "Лес, холм и топь стоят 2 очка движения, луг — 1. Скалы непроходимы.",
-            "Смерть окончательная: павшие не возвращаются до конца боя.",
+            "Зона контроля: выход из-под контроля ближнего бойца стоит +1 ОД.",
+            "Свободный удар (+10% точности) при попадании прерывает движение.",
             "",
-            "Победа — перебить банду. Поражение — потерять всех братьев.",
+            "Боевой дух падает от тяжёлых ран, потерь и окружения.",
+            "Лидер рядом: +15 к проверке стойкости; его смерть влияет на весь отряд.",
+            "Убийство врага поднимает дух; в безопасном месте возможно восстановление.",
+            "Паника: боец бежит к своему краю, не атакует и не держит зону контроля.",
+            "Полный разгром духа стороны завершает бой; ушедшие не считаются погибшими.",
         ]
         y = box.y + 76
         for ln in lines:
             if ln:
                 self.text(ln, box.x + 36, y, 20, C.C_TEXT)
-            y += 25
+            y += 27
         self.text("H / Esc — закрыть", box.centerx, box.bottom - 30, 20, C.C_GOLD, True, "center")
 

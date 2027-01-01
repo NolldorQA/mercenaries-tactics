@@ -13,6 +13,8 @@ import statistics
 import combat
 import config as C
 from game import Battle
+from collections import Counter
+
 from hexmap import HexMap, center, distance, neighbors, pixel_to_hex
 from units import TYPES, Unit
 
@@ -57,7 +59,7 @@ def test_map():
     reach = b.reachable_for(u)
     check("в радиус движения входят только проходимые гексы", all(b.map.passable(h) for h in reach))
     check("нельзя встать на занятой гекс", all(b.unit_at(h) is None or h == u.pos for h in reach))
-    check("стоимость пути <= очкам движения", all(c <= u.type.move for c in reach.values()))
+    check("стоимость пути <= очкам движения", all(c <= u.loadout.move for c in reach.values()))
     far = max(reach, key=lambda h: distance(u.pos, h))
     path = b.find_path(u, far)
     check("путь непрерывен", all(distance(path[i], path[i + 1]) == 1 for i in range(len(path) - 1)))
@@ -97,7 +99,7 @@ def test_rules():
         while bb.result is None and steps < 60000:
             bb.update(0.05)
             steps += 1
-        return bb.result, bb.stats["rounds"], bb.stats["kills"], bb.stats["losses"]
+        return bb.result, bb.stats["rounds"], bb.stats["kills"], bb.stats["losses"], bb.stats["fled_player"], bb.stats["fled_enemy"], bb.end_reason, [(u.uid,u.hp,u.morale,u.body_armor,u.head_armor,u.escaped,u.pos) for u in bb.units]
     check("одинаковый сид -> одинаковый бой", run(11) == run(11))
 
 
@@ -106,6 +108,7 @@ def simulate(n: int):
         raise ValueError("Число боёв должно быть положительным")
     print(f"Авто-бои (ИИ за обе стороны), {n} шт.:")
     wins, rounds, losses, kills, stuck = 0, [], [], [], 0
+    escaped_p, escaped_e, reasons = [], [], Counter()
     for seed in range(n):
         b = Battle(seed=seed, auto_player=True, speed=500)
         steps = 0
@@ -115,6 +118,14 @@ def simulate(n: int):
         if b.result is None:
             stuck += 1
             continue
+        active = [u for u in b.units if u.active]
+        assert len({u.pos for u in active}) == len(active)
+        assert all(b.map.passable(u.pos) for u in active)
+        assert all(0 <= u.body_armor <= u.loadout.body and 0 <= u.head_armor <= u.loadout.head
+                   and -3 <= u.morale <= 1 and (not u.escaped or u.alive) for u in b.units)
+        escaped_p.append(b.stats["fled_player"])
+        escaped_e.append(b.stats["fled_enemy"])
+        reasons[b.end_reason] += 1
         wins += b.result == "win"
         rounds.append(b.stats["rounds"])
         losses.append(b.stats["losses"])
@@ -124,6 +135,8 @@ def simulate(n: int):
     print(f"  раундов в среднем: {statistics.mean(rounds):.1f} (мин {min(rounds)}, макс {max(rounds)})")
     print(f"  убито бандитов: {statistics.mean(kills):.1f} из 5")
     print(f"  потеряно братьев: {statistics.mean(losses):.1f} из 5")
+    print(f"  ушли живыми: братья {sum(escaped_p)}, бандиты {sum(escaped_e)}")
+    print("  причины завершения:", dict(sorted(reasons.items())))
     return wins / max(1, n)
 
 

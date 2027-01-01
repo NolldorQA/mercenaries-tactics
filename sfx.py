@@ -86,6 +86,8 @@ class Sfx:
                 "crit": _mix(_noise(0.22, 10, 0.55, 0.3), _tone(220, 0.26, 8, "square", 0.32, slide=-0.5)),
                 "miss": _noise(0.18, 12, 0.22, 0.6),
                 "death": _tone(220, 0.45, 6, "saw", 0.35, slide=-0.7),
+                "panic": _mix(_noise(.18, 12, .2), _tone(175, .18, 10, "saw", .12, slide=-.5)),
+                "rally": _tone(420, .12, 18, "sine", .18, slide=.3),
                 "guard": _tone(320, 0.14, 14, "square", 0.2),
                 "win": _seq(_tone(523, 0.16, 5, "square", 0.25), _tone(659, 0.16, 5, "square", 0.25),
                             _tone(784, 0.34, 4, "square", 0.28)),

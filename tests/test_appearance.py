@@ -40,7 +40,7 @@ def test_workshop_updates_only_selected_and_keeps_battle_stats():
     w.reset()
     assert w.look == before[1]
     for u in battle.units:
-        u.look = w.edited.get((u.uid, u.type.key), u.look)
+        u.set_cosmetic(w.edited.get((u.uid, u.type.key), u.look))
     assert battle.rng.getstate() == rolls
     assert [(u.type, u.hp, u.pos) for u in battle.units] == stats
 

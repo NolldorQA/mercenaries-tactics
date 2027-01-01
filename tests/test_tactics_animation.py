@@ -60,7 +60,7 @@ def test_zoc_cost_validator_and_ranged_no_control(battle):
     assert b.map.step_cost(p.pos,(2,4),b.enemy_zoc_hexes("player"))==2
     # Four ordinary steps, the first one is an expensive exit.
     assert not b.can_move_path(p,[(3,4),(2,4),(1,4),(0,4),(0,5)])
-    e.type=TYPES["poacher"]
+    b.units[b.units.index(e)]=Unit(e.uid,TYPES["poacher"],e.side,e.pos,e.name)
     assert p.pos not in b.enemy_zoc_hexes("player")
 
 
@@ -97,6 +97,7 @@ def test_killed_ai_actor_does_not_transfer_script(battle,monkeypatch):
     b.auto_player=True
     p.pos=(3,4); ally.pos=(0,0); p.hp=1
     monkeypatch.setattr(b.rng,"randint",lambda lo,hi:lo)
+    b.script_actor=p
     b.script=[("move",[(3,4),(2,4)]),("attack",e),("pause",.1)]
     b._run_step()
     b.update(1)

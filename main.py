@@ -67,10 +67,8 @@ def main(argv=None):
 
         def start_battle(auto=False):
             nonlocal battle, in_menu, show_help, next_seed
-            battle = Battle(seed=next_seed, auto_player=auto, speed=args.speed)
+            battle = Battle(seed=next_seed, auto_player=auto, speed=args.speed, looks=custom_looks)
             next_seed = None
-            for unit in battle.units:
-                unit.look = custom_looks.get((unit.uid, unit.type.key), unit.look)
             battle.on_event = sfx.on_event
             in_menu = False
             show_help = False
@@ -98,7 +96,7 @@ def main(argv=None):
             custom_looks.update(workshop.edited)
             if battle is not None and battle.result is None:
                 for unit in battle.units:
-                    unit.look = custom_looks.get((unit.uid, unit.type.key), unit.look)
+                    unit.set_cosmetic(workshop.edited.get((unit.uid, unit.type.key), unit.look))
             workshop = None
             open_menu()
 
@@ -183,7 +181,7 @@ def main(argv=None):
                         show_help = True
                     elif ev.key == pygame.K_a:
                         battle.auto_player = not battle.auto_player
-                        battle.script = []
+                        battle.clear_script()
                         battle.add_log("Демо-режим " + ("включён" if battle.auto_player else "выключен"), C.C_GOLD)
                     elif ev.key in (pygame.K_SPACE, pygame.K_RETURN):
                         if battle.player_turn and not battle.busy:
