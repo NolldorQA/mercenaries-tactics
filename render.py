@@ -279,7 +279,7 @@ class Renderer:
     def draw_bottom_bar(self, battle):
         self.text("ЛКМ — выбрать / идти / атаковать     ПКМ или D — стойка     Tab — следующий боец",
                   16, C.WINDOW_H - 48, 18, C.C_MUTED)
-        self.text("Пробел — конец хода     R — новый бой     H — правила     A — демо     Esc — выход",
+        self.text("Пробел — конец хода     R — новый бой     H — правила     A — демо     Esc — меню",
                   16, C.WINDOW_H - 26, 18, shade(C.C_MUTED, 0.85))
         self.text(f"сид {battle.seed}", C.FIELD_W - 16, C.WINDOW_H - 26, 18,
                   shade(C.C_MUTED, 0.7), anchor="topright")
@@ -461,7 +461,7 @@ class Renderer:
             self.text(k, box.x + 60, y, 20, C.C_MUTED)
             self.text(str(v), box.right - 60, y, 20, C.C_TEXT, True, "topright")
             y += 26
-        self.text("R — новый бой    Esc — выход", cx, box.bottom - 28, 20, C.C_GOLD, True, "center")
+        self.text("R — новый бой    Esc — меню", cx, box.bottom - 28, 20, C.C_GOLD, True, "center")
 
     def draw_help(self):
         veil = pygame.Surface((C.WINDOW_W, C.WINDOW_H), pygame.SRCALPHA)
@@ -493,4 +493,5 @@ class Renderer:
             if ln:
                 self.text(ln, box.x + 36, y, 20, C.C_TEXT)
             y += 26
-        self.text("H — закрыть", box.centerx, box.bottom - 30, 20, C.C_GOLD, True, "center")
+        self.text("H / Esc — закрыть", box.centerx, box.bottom - 30, 20, C.C_GOLD, True, "center")
+

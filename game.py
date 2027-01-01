@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import ai
 import combat
 import config as C
-from hexmap import HexMap, center, distance
+from hexmap import Hex, HexMap, center, distance
 import units as U
 from units import Unit, make_side
 
@@ -58,7 +58,7 @@ class AttackAnim:
         self.t += dt / self.dur
         if not self.applied and self.t >= self.impact_t:
             self.applied = True
-            battle.apply_attack(self.att, self.dfn)
+            battle._apply_attack(self.att, self.dfn)
         if not self.projectile:
             # замах-выпад в сторону цели и возврат
             ax, ay = center(self.att.pos)
@@ -126,6 +126,8 @@ class Battle:
     # --- расстановка --------------------------------------------------------
     @staticmethod
     def _spawn(n: int, left: bool) -> list[tuple[int, int]]:
+        if not 0 <= n <= 2 * C.MAP_ROWS:
+            raise ValueError("Состав не помещается в зоне высадки")
         cols = (1, 0) if left else (C.MAP_COLS - 2, C.MAP_COLS - 1)
         out = []
         for i in range(n):
@@ -182,7 +184,7 @@ class Battle:
 
     # --- действия -----------------------------------------------------------
     def select(self, unit: Unit | None):
-        if unit is not None and unit.side == "player" and unit.alive:
+        if self.player_turn and not self.busy and unit in self.units and unit.side == "player" and unit.alive:
             self.selected = unit
             self.emit("click")
 
@@ -198,27 +200,57 @@ class Battle:
         else:
             self.selected = ready[0]
 
-    def do_move(self, unit: Unit, path: list):
-        if len(path) < 2 or not unit.can_move:
-            return
+    def _can_command(self, unit: Unit) -> bool:
+        """Единый шлюз для действий игрока и ИИ; очередь ИИ может быть непустой."""
+        return (self.result is None and unit in self.units and unit.alive
+                and unit.side == self.phase and self.anim is None
+                and self.timer <= 0 and not self._pending_end)
+
+    def can_move_path(self, unit: Unit, path: list[Hex]) -> bool:
+        if not self._can_command(unit) or not unit.can_move or len(path) < 2:
+            return False
+        if path[0] != unit.pos or path[-1] == unit.pos or path[-1] in self.end_blocked(unit):
+            return False
+        blocked = self.pass_blocked(unit)
+        cost = 0
+        for previous, h in zip(path, path[1:]):
+            if not self.map.passable(h) or h in blocked or distance(previous, h) != 1:
+                return False
+            cost += self.map.at(h).move_cost
+            if cost > unit.type.move:
+                return False
+        return True
+
+    def can_attack(self, att: Unit, dfn: Unit) -> bool:
+        return (self._can_command(att) and att.can_act and dfn in self.units
+                and dfn.alive and dfn.side != att.side and combat.in_range(att, dfn))
+
+    def can_defend(self, unit: Unit) -> bool:
+        return self._can_command(unit) and unit.can_act
+
+    def do_move(self, unit: Unit, path: list[Hex]) -> bool:
+        if not self.can_move_path(unit, path):
+            return False
         unit.moved = True
         unit.defending = False
-        self.anim = MoveAnim(unit, path)
+        self.anim = MoveAnim(unit, list(path))
         self.emit("step")
+        return True
 
-    def do_attack(self, att: Unit, dfn: Unit):
-        if not att.can_act or not dfn.alive or not combat.in_range(att, dfn):
-            return
+    def do_attack(self, att: Unit, dfn: Unit) -> bool:
+        if not self.can_attack(att, dfn):
+            return False
         att.acted = True
         att.moved = True
         att.defending = False
         ranged = att.ranged
         self.anim = AttackAnim(att, dfn, impact_t=0.60 if ranged else 0.45, projectile=ranged)
         self.emit("bow" if ranged else "swing")
+        return True
 
-    def do_defend(self, unit: Unit):
-        if not unit.can_act:
-            return
+    def do_defend(self, unit: Unit) -> bool:
+        if not self.can_defend(unit):
+            return False
         unit.defending = True
         unit.acted = True
         unit.moved = True
@@ -226,8 +258,9 @@ class Battle:
         self.emit("guard")
         self.add_log(f"{unit.name} встаёт в стойку (+{unit.type.defend_bonus} защиты).", C.C_MUTED)
         self._maybe_auto_end()
+        return True
 
-    def apply_attack(self, att: Unit, dfn: Unit):
+    def _apply_attack(self, att: Unit, dfn: Unit):
         if not att.alive or not dfn.alive:
             return
         res = combat.resolve(att, dfn, self, self.rng)
@@ -237,6 +270,7 @@ class Battle:
             self.emit("miss")
             self.pop_text(dfn.pos, "промах", (190, 190, 180), 18)
             self.add_log(f"{who} {verb} {dfn.name}: промах ({res.chance}%).", C.C_MUTED)
+            self._maybe_auto_end()
             return
         self.emit("crit" if res.crit else "hit")
         color = C.C_GOLD if res.crit else (240, 210, 190)
@@ -274,23 +308,27 @@ class Battle:
                 self.select_next_ready()
 
     # --- ходы ---------------------------------------------------------------
-    def end_player_phase(self):
-        if self.phase != "player" or self.result is not None:
-            return
-        self.phase = "enemy"
-        self.selected = None
+    def _begin_phase(self, side: str, delay: float):
+        # Стойка сохраняется весь ход противника и снимается в начале своего хода.
+        for unit in self.alive(side):
+            unit.reset_turn()
+        self.phase = side
         self.script = []
-        self.timer = 0.25
+        self._pending_end = False
+        self.timer = delay
+
+    def end_player_phase(self) -> bool:
+        if self.phase != "player" or self.result is not None or self.busy:
+            return False
+        self._begin_phase("enemy", 0.25)
+        self.selected = None
         self.add_log(f"— Раунд {self.round}: ход бандитов —", C.C_ENEMY)
+        return True
 
     def _end_enemy_phase(self):
         self.round += 1
         self.stats["rounds"] = self.round
-        for u in self.units:
-            u.reset_turn()
-        self.phase = "player"
-        self.script = []
-        self.timer = 0.15
+        self._begin_phase("player", 0.15)
         self.add_log(f"— Раунд {self.round}: ход братьев —", C.C_PLAYER)
         self.select_next_ready()
 
@@ -363,9 +401,7 @@ class Battle:
                 self.do_move(unit, arg)
         elif kind == "attack":
             unit = self._current_actor()
-            if unit and arg.alive:
-                self.do_attack(unit, arg)
-            elif unit:
+            if unit and not self.do_attack(unit, arg):
                 self.do_defend(unit)
         elif kind == "defend":
             unit = self._current_actor()
@@ -408,3 +444,4 @@ class Battle:
                 self.pop_text(h, "не дойти", C.C_MUTED, 18)
         elif h != sel.pos:
             self.pop_text(sel.pos, "уже переместился", C.C_MUTED, 18)
+

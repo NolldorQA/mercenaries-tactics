@@ -67,7 +67,7 @@ class Unit:
     side: str                 # 'player' | 'enemy'
     pos: tuple[int, int]
     name: str
-    hp: int = 0
+    hp: int | None = None
     moved: bool = False       # уже перемещался в этом ходу
     acted: bool = False       # уже атаковал/встал в стойку -> ход окончен
     defending: bool = False
@@ -81,8 +81,10 @@ class Unit:
     tags: list = field(default_factory=list)
 
     def __post_init__(self):
-        if self.hp <= 0:
-            self.hp = self.type.hp
+        self.hp = self.type.hp if self.hp is None else max(0, min(self.hp, self.type.hp))
+        if not self.alive:
+            self.hp = 0
+        self.alive = self.hp > 0
 
     # --- свойства -----------------------------------------------------------
     @property
@@ -133,6 +135,10 @@ class Unit:
 
     def take_damage(self, amount: int) -> bool:
         """Возвращает True, если удар убил."""
+        if amount < 0:
+            raise ValueError("Урон не может быть отрицательным")
+        if not self.alive:
+            return False
         self.hp -= amount
         self.flash = 0.35
         if self.hp <= 0:
@@ -144,6 +150,8 @@ class Unit:
 
 def make_side(side: str, roster: list[str], positions: list[tuple[int, int]],
               rng: random.Random, start_uid: int = 0) -> list[Unit]:
+    if len(roster) != len(positions) or len(set(positions)) != len(positions):
+        raise ValueError("Каждому бойцу нужна уникальная позиция высадки")
     names = BROTHER_NAMES if side == "player" else BANDIT_NAMES
     pool = names[:]
     rng.shuffle(pool)
@@ -153,3 +161,4 @@ def make_side(side: str, roster: list[str], positions: list[tuple[int, int]],
         nm = pool[i % len(pool)]
         units.append(Unit(uid=start_uid + i, type=t, side=side, pos=pos, name=nm))
     return units
+
