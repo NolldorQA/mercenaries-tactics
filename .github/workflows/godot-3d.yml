@@ -40,6 +40,13 @@ jobs:
           "$engine" --version
           "$engine" --headless --path godot --editor --import --quit 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' import.log; then exit 1; fi
+      - name: HUD formatting regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          "Godot_v${GODOT_VERSION}_linux.x86_64" --headless --path godot --script res://tests/test_hud_text.gd 2>&1 | tee hud-text.log
+          grep -q GODOT_HUD_TEXT_OK hud-text.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' hud-text.log; then exit 1; fi
       - name: Headless integration through Python core
         shell: bash
         run: |
@@ -47,6 +54,7 @@ jobs:
           export MERCENARIES_PYTHON="$(command -v python)"
           timeout 90s "Godot_v${GODOT_VERSION}_linux.x86_64" --headless --path godot -- --smoke 2>&1 | tee godot-headless.log
           grep -q GODOT_3D_SMOKE_OK godot-headless.log
+          grep -q GODOT_HUD_LAYOUT_OK godot-headless.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' godot-headless.log; then exit 1; fi
       - name: Render and exercise the game with software OpenGL
         shell: bash
@@ -58,6 +66,7 @@ jobs:
           export LIBGL_ALWAYS_SOFTWARE=1
           timeout 100s xvfb-run -a "Godot_v${GODOT_VERSION}_linux.x86_64" --path godot -- --smoke --capture 2>&1 | tee godot-render.log
           grep -q GODOT_3D_SMOKE_OK godot-render.log
+          grep -q GODOT_HUD_LAYOUT_OK godot-render.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' godot-render.log; then exit 1; fi
           test -s godot-3d-smoke.png
       - uses: actions/upload-artifact@v4
@@ -67,6 +76,7 @@ jobs:
           path: |
             godot-3d-smoke.png
             import.log
+            hud-text.log
             godot-headless.log
             godot-render.log
 
@@ -95,8 +105,12 @@ jobs:
           $env:MERCENARIES_PYTHON = (Get-Command python).Source
           & $engine --headless --path godot --editor --import --quit 2>&1 | Tee-Object import-win.log
           if ($LASTEXITCODE -ne 0 -or (Select-String -Path import-win.log -Pattern 'SCRIPT ERROR|Parse Error|Failed to load script')) { exit 1 }
+          & $engine --headless --path godot --script res://tests/test_hud_text.gd 2>&1 | Tee-Object hud-text-win.log
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -Path hud-text-win.log -Pattern 'GODOT_HUD_TEXT_OK')) { exit 1 }
+          if (Select-String -Path hud-text-win.log -Pattern 'SCRIPT ERROR|Parse Error|Failed to load script') { exit 1 }
           & $engine --headless --path godot -- --smoke 2>&1 | Tee-Object godot-win.log
           if ($LASTEXITCODE -ne 0 -or !(Select-String -Path godot-win.log -Pattern 'GODOT_3D_SMOKE_OK')) { exit 1 }
+          if (!(Select-String -Path godot-win.log -Pattern 'GODOT_HUD_LAYOUT_OK')) { exit 1 }
           if (Select-String -Path godot-win.log -Pattern 'SCRIPT ERROR|Parse Error|Failed to load script') { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -104,4 +118,5 @@ jobs:
           name: godot-windows-smoke
           path: |
             import-win.log
+            hud-text-win.log
             godot-win.log
