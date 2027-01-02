@@ -58,7 +58,7 @@ static func sample(key: String, progress: float) -> Dictionary:
 	for i in 5:
 		var x: Vector3=a[i]
 		var y: Vector3=b[i]
-		result.append(x.lerp(y,ratio))
+		result.append(y if ratio>=1.0 else (x if ratio<=0.0 else x.lerp(y,ratio)))
 	var left_elbow := Vector3(-.24,0,0)
 	if key=="bow":
 		left_elbow.x=-.24-1.25*(1.0-absf(clampf((t-.28)/.32,0,1))) if t>=.28 and t<impact else -.24
