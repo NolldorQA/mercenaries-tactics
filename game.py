@@ -314,7 +314,7 @@ class Battle:
         unit.moved = True
         unit.defending = False
         self.anim = MoveAnim(unit, list(path))
-        self.emit("step")
+        self.emit("step", actor=unit.uid, hex=list(unit.pos), fleeing=fleeing)
         return True
 
     def do_attack(self, att: Unit, dfn: Unit) -> bool:
@@ -325,7 +325,7 @@ class Battle:
         att.defending = False
         ranged = att.ranged
         self.anim = AttackAnim(att, dfn, impact_t=0.60 if ranged else 0.45, projectile=ranged)
-        self.emit("bow" if ranged else "swing")
+        self.emit("bow" if ranged else "swing", actor=att.uid, target=dfn.uid, hex=list(att.pos), weapon=att.look.equipment.weapon)
         return True
 
     def do_defend(self, unit: Unit) -> bool:
@@ -335,7 +335,7 @@ class Battle:
         unit.acted = True
         unit.moved = True
         self.pop_text(unit.pos, "стойка", C.C_MOVE, 18)
-        self.emit("guard")
+        self.emit("guard", actor=unit.uid, hex=list(unit.pos), shield=unit.look.equipment.shield)
         self.add_log(f"{unit.name} встаёт в стойку (+{unit.loadout.guard} защиты).", C.C_MUTED)
         self._maybe_auto_end()
         return True
@@ -349,14 +349,22 @@ class Battle:
     def _report_attack(self, att, dfn, res, reaction=False, stop_hex=None):
         verb = "перехватывает" if reaction else "стреляет в" if att.ranged else "бьёт"
         who = f"{att.name} ({att.type.name})"
+        # Structured presentation metadata; the same resolved result is still
+        # the sole authority. 2D sound subscribers accept and ignore kwargs.
+        impact = dict(actor=att.uid, target=dfn.uid, hex=list(dfn.pos),
+                      weapon=att.look.equipment.weapon, reaction=reaction,
+                      damage=res.damage, armor_damage=res.armor_damage,
+                      location=res.location, critical=res.crit, killed=res.killed,
+                      armor_broken=bool(res.armor_damage and
+                                        (dfn.head_armor if res.location == "head" else dfn.body_armor) == 0))
         if not res.hit:
-            self.emit("miss")
+            self.emit("miss", **impact)
             self.pop_text(dfn.pos, "промах", (190, 190, 180), 18)
             self.add_log(f"{who} {verb} {dfn.name}: промах ({res.chance}%).", C.C_MUTED)
             if not reaction:
                 self._maybe_auto_end()
             return
-        self.emit("crit" if res.crit else "hit")
+        self.emit("crit" if res.crit else "hit", **impact)
         color = C.C_GOLD if res.crit else (240, 210, 190)
         self.pop_text(dfn.pos, ("ПЕРЕХВАТ " if reaction else "") + f"-{res.damage}" + (" КРИТ" if res.crit else ""), color,
                       26 if res.crit else 22)
@@ -377,7 +385,7 @@ class Battle:
             self.stats["taken"] += res.damage
             self.stats["armor_taken"] += res.armor_damage
         if res.killed:
-            self.emit("death")
+            self.emit("death", actor=dfn.uid, hex=list(stop_hex if stop_hex is not None else dfn.pos))
             if stop_hex is not None:
                 dfn.pos = stop_hex
             self.corpses.append((dfn.pos, dfn.side, dfn.name))

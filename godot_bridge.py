@@ -17,6 +17,7 @@ from game import Battle, AttackAnim, MoveAnim
 from appearance import SKIN, HAIR_COLOR, FIELDS, Equipment, label, options
 from units import Unit, TYPES
 from workshop import Workshop
+from hexmap import TERRAINS
 
 PROTOCOL = 1
 DT = 0.075
@@ -38,9 +39,14 @@ class Session:
         self.custom_looks = {}
         self.workshop: Workshop | None = None
         self.events = []
+        self.fx = []
+        self.event_seq = 0
 
-    def on_event(self, name, **_kw):
+    def on_event(self, name, **metadata):
         self.events.append(name)
+        if "hex" in metadata:
+            self.event_seq += 1
+            self.fx.append({"seq": self.event_seq, "kind": name, **metadata})
 
     def unit_data(self, u):
         return {
@@ -170,6 +176,13 @@ class Session:
             "size":[C.MAP_COLS,C.MAP_ROWS], "units":units, "reachable":reach, "targets":targets,
             "animation":animation, "stats":b.stats.copy(),
             "log":[t for t,_ in b.log[-7:]], "events": self.events.copy(),
+            "fx": self.fx.copy(),
+            "terrain_rules": {
+                k: {"name": t.name, "cost": t.move_cost, "defense": t.def_bonus,
+                    "attack": t.atk_bonus, "passable": t.passable,
+                    "blocks_sight": t.blocks_sight}
+                for k, t in TERRAINS.items()
+            },
         }
 
     def command(self, request: dict) -> dict:
@@ -177,6 +190,7 @@ class Session:
             raise ValueError("Неподдерживаемая версия протокола")
         op = request.get("op")
         self.events = []
+        self.fx = []
         if isinstance(op, str) and op.startswith("workshop_"):
             return self.workshop_command(op, request)
         if self.workshop is not None:

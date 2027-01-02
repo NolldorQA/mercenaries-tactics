@@ -1,6 +1,8 @@
 extends Node3D
 ## Shared original low-poly skeleton. Weighted limbs deform at joints;
 ## equipment and rigid face details follow bone attachments.
+const EquipmentVisuals = preload("res://scripts/equipment_visuals.gd")
+const WeaponMotion = preload("res://scripts/weapon_motion.gd")
 var rig: Node3D
 var body: Node3D
 var skeleton: Skeleton3D
@@ -13,6 +15,16 @@ var preview_mode := "idle"
 var preview_clock := 0.0
 var badge: MeshInstance3D
 var bar: MeshInstance3D
+var armor_bar: MeshInstance3D
+var health_frame: Node3D
+var condition: Label3D
+var bow_strings: Array[MeshInstance3D]=[]
+var bow_tips: Array[Vector3]=[]
+var weapon_key := ""
+var body_armor_parts: Array[MeshInstance3D]=[]
+var helmet_parts: Array[MeshInstance3D]=[]
+var reaction_clock := -1.0
+var reaction_angle := 0.0
 var label: Label3D
 var info: Dictionary
 var goal := Vector3.ZERO
@@ -68,6 +80,32 @@ func cylinder(parent: Node3D,top: float,bottom: float,h: float,p: Vector3,col: C
 	m.bottom_radius=bottom
 	m.height=h
 	return mesh(parent,m,p,col,metal)
+
+func textured(item: MeshInstance3D, kind: String) -> MeshInstance3D:
+	var m := item.material_override.duplicate() as StandardMaterial3D
+	m.albedo_texture=EquipmentVisuals.material_texture(kind)
+	m.uv1_scale=Vector3(2,2,1)
+	item.material_override=m
+	return item
+
+func sculpt(parent: Node3D, points: PackedVector2Array, depth: float, p: Vector3, color: Color, metal: bool=false) -> MeshInstance3D:
+	var item := mesh(parent,EquipmentVisuals.prism(points,depth),p,color,metal)
+	var m := item.material_override.duplicate() as StandardMaterial3D
+	m.cull_mode=BaseMaterial3D.CULL_DISABLED
+	item.material_override=m
+	return item
+
+func stripe(parent: Node3D,a: Vector3,b: Vector3,thickness: float,col: Color) -> MeshInstance3D:
+	var item := box(parent,Vector3(thickness,1,thickness),Vector3.ZERO,col)
+	item.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	align_stripe(item,a,b)
+	return item
+
+func align_stripe(item: MeshInstance3D,a: Vector3,b: Vector3) -> void:
+	var delta := b-a
+	item.position=(a+b)*.5
+	item.quaternion=Quaternion(Vector3.UP,delta.normalized())
+	item.scale=Vector3(1,delta.length(),1)
 
 func rgb(values: Array) -> Color:
 	return Color(float(values[0])/255.0,float(values[1])/255.0,float(values[2])/255.0)
@@ -133,6 +171,7 @@ func set_preview_mode(mode: String) -> void:
 func build(data: Dictionary, is_preview: bool=false) -> void:
 	info=data
 	preview=is_preview
+	weapon_key=str(data["look"]["equipment"]["weapon"])
 	var gear: Dictionary=data["look"]["equipment"]
 	var face: Dictionary=data["look"]["appearance"]
 	var skin := rgb(data["skin_rgb"])
@@ -169,6 +208,7 @@ func build(data: Dictionary, is_preview: bool=false) -> void:
 			round_mesh(shin,.105,.16,Vector3(0,0,.075),dark_steel,true)
 	var torso := cylinder(body,.25,.19,.39,Vector3(0,.17,0),faction,false,8)
 	torso.scale.z=.66
+	textured(torso,"cloth")
 	var chest_col := faction
 	match gear["armor"]:
 		"padded": chest_col=Color("#a58c59")
@@ -176,13 +216,42 @@ func build(data: Dictionary, is_preview: bool=false) -> void:
 		"mail": chest_col=dark_steel
 		"plate": chest_col=steel
 	if gear["armor"]!="cloth":
-		var chest := cylinder(body,.25,.22,.33,Vector3(0,.22,0),chest_col,gear["armor"] in ["mail","plate"])
-		chest.scale.z=.70
-		if gear["armor"]=="plate":
-			box(body,Vector3(.34,.23,.08),Vector3(0,.24,.15),steel,true)
-		if gear["armor"]=="mail":
-			for i in 3:
-				box(body,Vector3(.32,.027,.045),Vector3(0,.12+.10*i,.15),steel,true)
+		var chest := cylinder(body,.252,.209,.36,Vector3(0,.20,0),chest_col,gear["armor"] in ["mail","plate"],8)
+		chest.scale.z=.73
+		textured(chest,str(gear["armor"]))
+		body_armor_parts.append(chest)
+		match gear["armor"]:
+			"plate":
+				var breast := round_mesh(body,.205,.31,Vector3(0,.24,.11),steel,true,8)
+				breast.scale.z=.42
+				textured(breast,"plate")
+				body_armor_parts.append(breast)
+				for i in 3:
+					var fauld := cylinder(body,.205+i*.008,.214+i*.008,.065,Vector3(0,.05-i*.033,0),dark_steel.lightened(.12*i),true,8)
+					fauld.scale.z=.79
+					body_armor_parts.append(fauld)
+				for x: float in [-.16,.16]:
+					body_armor_parts.append(round_mesh(body,.027,.054,Vector3(x,.29,.17),Color("#dbc69a"),true))
+			"mail":
+				var collar := cylinder(body,.16,.18,.06,Vector3(0,.38,0),dark_steel,true,8)
+				textured(collar,"mail")
+				body_armor_parts.append(collar)
+			"padded":
+				for i in 3:
+					var hem := cylinder(body,.221,.219,.021,Vector3(0,.06+.095*i,0),leather.lightened(.15),false,8)
+					hem.scale.z=.75
+					body_armor_parts.append(hem)
+			"leather":
+				for x: float in [-.125,.125]:
+					var strap := box(body,Vector3(.048,.32,.028),Vector3(x,.20,.176),leather.darkened(.27))
+					strap.rotation.z=x*1.65
+					body_armor_parts.append(strap)
+					body_armor_parts.append(box(body,Vector3(.067,.046,.032),Vector3(x,.17,.194),Color("#b49b64"),true))
+	# Belt, split cloth skirt and travel pouch.
+	var skirt := cylinder(body,.215,.242,.19,Vector3(0,-.085,0),faction.darkened(.17),false,8)
+	skirt.scale.z=.70
+	textured(skirt,"cloth")
+	box(body,Vector3(.12,.17,.11),Vector3(-.19,-.045,.10),leather.darkened(.18))
 	box(body,Vector3(.49,.10,.32),Vector3(0,.025,0),leather.darkened(.13))
 	box(body,Vector3(.12,.08,.04),Vector3(0,.025,.18),Color("#d4a956"),true)
 	# Face and cosmetic layers.
@@ -230,6 +299,7 @@ func build(data: Dictionary, is_preview: bool=false) -> void:
 		for i in (3 if face["tattoo"]=="stripes" else 2):
 			var ink := box(head,Vector3(.042,.013,.012),Vector3(-.089,-.012-i*.020,.136),Color("#375a64"))
 			ink.rotation.z=.45 if face["tattoo"]=="geometric" else 0.0
+	var first_helmet_child := head.get_child_count()
 	match gear["helmet"]:
 		"hood":
 			round_mesh(head,.205,.26,Vector3(0,.09,-.04),fabric)
@@ -240,9 +310,19 @@ func build(data: Dictionary, is_preview: bool=false) -> void:
 			box(head,Vector3(.36,.045,.32),Vector3(0,.065,0),dark_steel,true)
 			if gear["helmet"]=="nasal":
 				box(head,Vector3(.055,.18,.052),Vector3(0,.015,.191),steel,true)
+			elif gear["helmet"]=="open":
+				for x: float in [-.18,.18]:
+					box(head,Vector3(.075,.19,.14),Vector3(x,-.035,.035),steel,true)
+				box(head,Vector3(.34,.047,.16),Vector3(0,.075,.12),dark_steel,true)
 			elif gear["helmet"]=="closed":
 				box(head,Vector3(.34,.22,.10),Vector3(0,-.025,.14),steel,true)
 				box(head,Vector3(.28,.035,.012),Vector3(0,.035,.196),Color("#242c2b"))
+	for i in range(first_helmet_child,head.get_child_count()):
+		var part := head.get_child(i) as MeshInstance3D
+		if part:
+			helmet_parts.append(part)
+			if gear["helmet"] in ["nasal","open","closed"]:
+				textured(part,"plate")
 	# Skinned elbow joint, armor pauldrons, hands and equipment sockets.
 	for suffix: String in ["R","L"]:
 		weighted_limb("upper_arm_"+suffix,"forearm_"+suffix,.46,.087,skin)
@@ -266,25 +346,53 @@ func build(data: Dictionary, is_preview: bool=false) -> void:
 		dent.rotation.z=-.55
 		helmet_wear.append(dent)
 	update_wear(data)
-	# Floor marker / non-diegetic name and health.
-	badge=cylinder(self,.51,.51,.035,Vector3(0,.02,0),faction,false,32)
+	# A thin faction ring leaves the terrain and legal-route marks visible.
+	var ring := TorusMesh.new()
+	ring.inner_radius=.405
+	ring.outer_radius=.492
+	ring.rings=24
+	ring.ring_segments=5
+	badge=mesh(self,ring,Vector3(0,.032,0),faction)
+	badge.scale.y=.45
 	badge.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var health := n(self,Vector3(0,1.77,0))
-	bar=box(health,Vector3(.66,.065,.065),Vector3.ZERO,Color("#8ab66f"))
+	health_frame=n(self,Vector3(0,1.82,0))
+	var bg := box(health_frame,Vector3(.70,.075,.036),Vector3.ZERO,Color("#18201c"))
+	bg.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bar=box(health_frame,Vector3(.65,.046,.041),Vector3(0,0,.014),Color("#8ab66f"))
+	bar.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var armor_bg := box(health_frame,Vector3(.70,.044,.032),Vector3(0,-.068,0),Color("#18201c"))
+	armor_bg.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	armor_bar=box(health_frame,Vector3(.65,.027,.038),Vector3(0,-.068,.014),Color("#92b8be"))
+	armor_bar.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Bars face the camera independently of the fighter; the bar group
+	# uses billboard materials so it stays readable at every orbit angle.
+	for part: Node in health_frame.get_children():
+		var m := part.material_override.duplicate() as StandardMaterial3D
+		m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		part.material_override=m
 	label=Label3D.new()
 	label.text=str(data["name"])+( " ★" if data["leader"] else "")
-	label.position=Vector3(0,1.99,0)
-	label.font_size=28
-	label.pixel_size=.0075
+	label.position=Vector3(0,2.04,0)
+	label.font_size=30
+	label.pixel_size=.0095
 	label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
-	label.outline_size=5
+	label.outline_size=6
 	label.modulate=faction.lightened(.35)
 	add_child(label)
+	condition=Label3D.new()
+	condition.position=Vector3(0,2.29,0)
+	condition.font_size=24
+	condition.pixel_size=.0095
+	condition.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	condition.outline_size=6
+	condition.visible=false
+	add_child(condition)
 	built=true
 	angle=0.20 if preview else (1.57 if data["side"]=="player" else -1.57)
 	if preview:
 		label.hide()
-		bar.hide()
+		health_frame.hide()
+		condition.hide()
 		badge.hide()
 	rig.rotation.y=angle
 
@@ -293,60 +401,90 @@ func weapon(arm: Node3D,key: String,steel: Color,leather: Color) -> void:
 	pivot.name="Weapon_"+key
 	match key:
 		"bow":
-			for i in 7:
-				var a := -1.15+float(i)*.38
-				var part := box(pivot,Vector3(.055,.21,.06),Vector3(0,.38*sin(a),.40*cos(a)),leather.lightened(.2))
-				part.rotation.x=-a
-			box(pivot,Vector3(.014,.75,.014),Vector3(0,0,.18),Color("#e1d1a7"))
+			var curve: Array[Vector3]=[]
+			for i in 9:
+				var f := -1.0+float(i)*.25
+				curve.append(Vector3(0,.42*f,.13+.22*(1.0-f*f)))
+			for i in range(1,curve.size()):
+				stripe(pivot,curve[i-1],curve[i],.047,leather.lightened(.22))
+			bow_tips=[curve[0],curve[-1]]
+			for tip: Vector3 in bow_tips:
+				bow_strings.append(stripe(pivot,tip,Vector3(0,0,.13),.012,Color("#e1d1a7")))
+			box(pivot,Vector3(.07,.13,.08),Vector3(0,0,.33),leather.darkened(.2))
 		"crossbow":
-			box(pivot,Vector3(.13,.10,.55),Vector3(0,0,.25),leather)
-			box(pivot,Vector3(.73,.07,.11),Vector3(0,0,.36),steel,true)
+			box(pivot,Vector3(.115,.10,.59),Vector3(0,0,.16),leather)
+			box(pivot,Vector3(.068,.075,.35),Vector3(0,.075,.29),steel,true)
+			for side: float in [-1.0,1.0]:
+				stripe(pivot,Vector3(0,.04,.33),Vector3(side*.29,.04,.40),.052,dark_steel(steel))
+				stripe(pivot,Vector3(side*.29,.04,.40),Vector3(side*.39,.04,.27),.042,leather.lightened(.15))
+				stripe(pivot,Vector3(side*.39,.04,.27),Vector3(0,.05,.12),.012,Color("#d7c99d"))
+			box(pivot,Vector3(.075,.16,.08),Vector3(0,-.085,.02),leather.darkened(.18))
 		"axe","hammer","spear":
-			var length := 1.15 if key=="spear" else .76
-			box(pivot,Vector3(.065,length,.065),Vector3(0,length*.36,0),leather)
+			var length := 1.24 if key=="spear" else .82
+			cylinder(pivot,.033,.034,length,Vector3(0,length*.30,0),leather,false,7)
+			cylinder(pivot,.040,.040,.12,Vector3(0,-length*.17,0),dark_steel(steel),true,7)
 			if key=="spear":
-				cylinder(pivot,.0,.085,.30,Vector3(0,length*.90,0),steel,true,4)
+				sculpt(pivot,EquipmentVisuals.blade_outline(key),.049,Vector3(0,length*.75,0),steel,true)
 			elif key=="axe":
-				box(pivot,Vector3(.34,.24,.10),Vector3(.11,length*.81,0),steel,true)
+				sculpt(pivot,EquipmentVisuals.blade_outline(key),.075,Vector3(0,length*.74,0),steel,true)
+				box(pivot,Vector3(.10,.14,.12),Vector3(-.025,length*.74,0),dark_steel(steel),true)
 			else:
-				box(pivot,Vector3(.32,.22,.21),Vector3(0,length*.81,0),steel,true)
+				var hammer := box(pivot,Vector3(.34,.18,.19),Vector3(0,length*.73,0),dark_steel(steel),true)
+				textured(hammer,"plate")
+				for x: float in [-.16,.16]:
+					box(pivot,Vector3(.055,.21,.22),Vector3(x,length*.73,0),steel,true)
 		_:
-			var length := .30 if key=="dagger" else .64
-			var width := .16 if key=="cleaver" else .09
-			box(pivot,Vector3(.06,.18,.06),Vector3(0,.02,0),leather)
-			box(pivot,Vector3(.23,.045,.065),Vector3(0,.12,0),steel,true)
-			box(pivot,Vector3(width,length,.045),Vector3(0,.12+length*.5,0),steel,true)
-			cylinder(pivot,0,width*.5,.12,Vector3(0,.18+length,0),steel,true,4)
+			cylinder(pivot,.034,.033,.20,Vector3(0,.01,0),leather,false,7)
+			cylinder(pivot,.049,.035,.046,Vector3(0,-.095,0),steel,true,8)
+			box(pivot,Vector3(.21,.038,.071),Vector3(0,.116,0),dark_steel(steel),true)
+			var blade := sculpt(pivot,EquipmentVisuals.blade_outline(key),.047,Vector3(0,.14,0),steel,true)
+			textured(blade,"plate")
+			if key=="sword" or key=="dagger":
+				box(pivot,Vector3(.014,.30 if key=="sword" else .16,.009),Vector3(0,.32 if key=="sword" else .24,.029),dark_steel(steel),true)
 	pivot.rotation.x=-.30
+
+func dark_steel(steel: Color) -> Color:
+	return steel.darkened(.31)
 
 func shield(arm: Node3D,key: String,faction: Color,steel: Color) -> void:
 	if key=="none":
 		return
 	var p := n(arm,Vector3(-.04,-.12,.17))
 	p.name="Shield_"+key
-	var shape := CylinderMesh.new()
-	shape.top_radius=.29
-	shape.bottom_radius=.29
-	shape.height=.08
-	shape.radial_segments=12 if key=="round" else (4 if key=="kite" else 3)
-	var rim := mesh(p,shape,Vector3.ZERO,steel,true)
-	rim.rotation.x=PI/2
-	if key!="round":
-		rim.scale.z=1.35 if key=="kite" else 1.05
-	shape=shape.duplicate()
-	shape.top_radius=.25
-	shape.bottom_radius=.25
-	var panel := mesh(p,shape,Vector3(0,0,.045),faction)
-	panel.rotation.x=PI/2
-	if key!="round":
-		panel.scale.z=1.35 if key=="kite" else 1.05
-	round_mesh(p,.075,.13,Vector3(0,0,.10),steel,true)
+	var points := EquipmentVisuals.shield_outline(key)
+	sculpt(p,points,.068,Vector3.ZERO,dark_steel(steel),true)
+	var panel := sculpt(p,points,.043,Vector3(0,0,.047),faction)
+	panel.scale=Vector3(.86,.86,1)
+	textured(panel,"leather")
+	# Rim rivets and a painted original geometric emblem.
+	for i in range(0,points.size(),2):
+		var point := points[i]*.90
+		var rivet := round_mesh(p,.024,.046,Vector3(point.x,point.y,.068),steel,true,5)
+		rivet.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ink := faction.lightened(.40)
+	stripe(p,Vector3(-.12,.105,.074),Vector3(0,.20,.074),.027,ink)
+	stripe(p,Vector3(0,.20,.074),Vector3(.12,.105,.074),.027,ink)
+	stripe(p,Vector3(-.12,-.075,.074),Vector3(0,.02,.074),.027,ink)
+	stripe(p,Vector3(0,.02,.074),Vector3(.12,-.075,.074),.027,ink)
+	round_mesh(p,.069,.12,Vector3(0,-.02,.088),steel,true,8)
+
+func trigger_reaction(target: Vector3) -> void:
+	var dir := target-global_position
+	angle=atan2(dir.x,dir.z)
+	reaction_angle=angle
+	reaction_clock=0.0
 
 func update_wear(data: Dictionary) -> void:
+	var body_destroyed := float(data["armor_max"])>0 and float(data["armor"])<=0
+	var head_destroyed := float(data["helmet_max"])>0 and float(data["helmet"])<=0
+	for piece in body_armor_parts:
+		piece.visible=not body_destroyed
+	for piece in helmet_parts:
+		piece.visible=not head_destroyed
 	for i in armor_wear.size():
-		armor_wear[i].visible=float(data["armor_max"])>0 and float(data["armor"])/maxf(1,float(data["armor_max"]))<=.66-.34*i
+		armor_wear[i].visible=not body_destroyed and float(data["armor_max"])>0 and float(data["armor"])/maxf(1,float(data["armor_max"]))<=.66-.34*i
 	for i in helmet_wear.size():
-		helmet_wear[i].visible=float(data["helmet_max"])>0 and float(data["helmet"])/maxf(1,float(data["helmet_max"]))<=.66-.34*i
+		helmet_wear[i].visible=not head_destroyed and float(data["helmet_max"])>0 and float(data["helmet"])/maxf(1,float(data["helmet_max"]))<=.66-.34*i
 
 func apply(data: Dictionary, world, animation: Variant, target_data: Dictionary, selected: bool) -> void:
 	info=data
@@ -374,10 +512,32 @@ func apply(data: Dictionary, world, animation: Variant, target_data: Dictionary,
 	dead=not bool(data["alive"])
 	visible=not bool(data["escaped"])
 	label.visible=not dead
-	bar.visible=not dead
+	health_frame.visible=not dead
 	badge.visible=not dead
-	bar.scale.x=maxf(.01,float(data["hp"])/float(data["max_hp"]))
-	bar.material_override=mat(Color("#77ad69") if float(data["hp"])/float(data["max_hp"])>.5 else Color("#cb7752"))
+	var hp_ratio := clampf(float(data["hp"])/maxf(1,float(data["max_hp"])),0,1)
+	var armor_ratio := clampf((float(data["armor"])+float(data["helmet"]))/maxf(1,float(data["armor_max"])+float(data["helmet_max"])),0,1)
+	bar.scale.x=maxf(.01,hp_ratio)
+	bar.position.x=-.325*(1.0-hp_ratio)
+	var hp_material := bar.material_override as StandardMaterial3D
+	hp_material.albedo_color=Color("#86b779") if hp_ratio>.5 else Color("#d1785e")
+	armor_bar.scale.x=maxf(.01,armor_ratio)
+	armor_bar.position.x=-.325*(1.0-armor_ratio)
+	armor_bar.visible=armor_ratio>0
+	condition.text=""
+	condition.modulate=Color("#e7d6a8")
+	if data["fleeing"]:
+		condition.text="БЕЖИТ"
+		condition.modulate=Color("#f8ad79")
+	elif int(data["morale"])<=-2:
+		condition.text="СЛОМЛЕН"
+		condition.modulate=Color("#eeb179")
+	elif data["defending"]:
+		condition.text="СТОЙКА"
+		condition.modulate=Color("#b5d9e4")
+	elif data["side"]=="player" and data["acted"]:
+		condition.text="ХОД ОКОНЧЕН"
+		condition.modulate=Color("#b6b8ac")
+	condition.visible=not dead and not condition.text.is_empty()
 	badge.material_override=mat(Color("#e1c277") if selected else (Color("#456caa") if data["side"]=="player" else Color("#a34836")))
 	label.modulate=Color("#ffb372") if data["fleeing"] else Color("#eee3c9")
 	if not built:
@@ -387,10 +547,20 @@ func _process(delta: float) -> void:
 	if not built:
 		return
 	position=position.lerp(goal,clampf(delta*20,0,1))
+	if not preview:
+		var cam := get_viewport().get_camera_3d()
+		if is_instance_valid(cam):
+			health_frame.global_basis=cam.global_transform.basis
 	rig.rotation.y=lerp_angle(rig.rotation.y,angle,clampf(delta*12,0,1))
 	preview_clock+=delta
 	var running := walking or (preview and preview_mode=="walk")
 	var attacking := attack_progress
+	if reaction_clock>=0.0 and not preview and attacking<0.0:
+		reaction_clock+=delta/.52
+		attacking=minf(reaction_clock,1.0)
+		angle=reaction_angle
+		if reaction_clock>=1.0:
+			reaction_clock=-1.0
 	if preview and preview_mode=="attack":
 		attacking=fmod(preview_clock,1.4)/1.4
 	var guarding := (preview and preview_mode=="guard") or (not preview and bool(info.get("defending",false)))
@@ -408,23 +578,20 @@ func _process(delta: float) -> void:
 	var elbow_r := Vector3(-.24-maxf(0.0,swing)*.65,0,0)
 	var elbow_l := Vector3(-.24-maxf(0.0,-swing)*.65,0,0)
 	var twist := Vector3(.13 if running else 0.0,0,0)
+	var hand_pose := Vector3.ZERO
+	var draw := 0.0
 	if attacking>=0.0 and not collapsed:
-		var strike := sin(PI*attacking)
-		var key := str(info["look"]["equipment"]["weapon"])
-		if key in ["bow","crossbow"]:
-			left=Vector3(-1.45*strike,-.25*strike,-.25)
-			right=Vector3(-1.15*strike,.35*strike,.48*strike)
-			elbow_r=Vector3(-1.5*strike,0,0)
-			elbow_l=Vector3(-.12,0,0)
-			twist.y=-.36*strike
-		elif key=="spear" or key=="dagger":
-			right=Vector3(-1.55*strike,0,.12)
-			elbow_r=Vector3(-.12-.65*(1.0-strike),0,0)
-			twist.x=.15*strike
-		else:
-			right=Vector3(-2.1*strike,.65*cos(PI*attacking)*strike,.22)
-			elbow_r=Vector3(-.65*strike,0,0)
-			twist.y=.55*cos(PI*attacking)*strike
+		var sample := WeaponMotion.sample(weapon_key,attacking)
+		right=sample["right"]
+		left=sample["left"]
+		elbow_r=sample["elbow_r"]
+		elbow_l=sample["elbow_l"]
+		twist=sample["spine"]
+		hand_pose=sample["hand"]
+		draw=float(sample["draw"])
+		if str(info["look"]["equipment"]["shield"])!="none":
+			left=Vector3(-.58,-.1,-.18)
+			elbow_l=Vector3(-.48,0,0)
 	elif guarding:
 		left=Vector3(-1.12,-.12,-.15)
 		elbow_l=Vector3(-.70,0,0)
@@ -449,3 +616,6 @@ func _process(delta: float) -> void:
 	pose("upper_arm_L",left,mix)
 	pose("forearm_R",elbow_r,mix)
 	pose("forearm_L",elbow_l,mix)
+	pose("hand_R",hand_pose,mix)
+	for i in bow_strings.size():
+		align_stripe(bow_strings[i],bow_tips[i],Vector3(0,0,.13-.23*draw))

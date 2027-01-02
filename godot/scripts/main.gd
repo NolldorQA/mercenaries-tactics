@@ -6,8 +6,10 @@ const Fighter = preload("res://scripts/fighter.gd")
 const HudText = preload("res://scripts/hud_text.gd")
 const WorkshopUI = preload("res://scripts/workshop_ui.gd")
 const CombatAudio = preload("res://scripts/combat_audio.gd")
+const CombatFX = preload("res://scripts/combat_fx.gd")
 var workshop_ui
 var audio
+var fx
 var workshop_smoke_stage := 0
 var client
 var world
@@ -46,7 +48,7 @@ var smoke := false
 var smoke_stage := 0
 var smoke_deadline := 0
 var smoke_goal: Array=[]
-var projectile: MeshInstance3D
+var projectile: Node3D
 
 func _ready() -> void:
 	game_version = str(ProjectSettings.get_setting("application/config/version"))
@@ -54,35 +56,47 @@ func _ready() -> void:
 	var env := WorldEnvironment.new()
 	var environment := Environment.new()
 	environment.background_mode=Environment.BG_COLOR
-	environment.background_color=Color("#202c2c")
+	environment.background_color=Color("#1b2825")
 	environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color=Color("#c6d3d0")
-	environment.ambient_light_energy=.69
+	environment.ambient_light_color=Color("#bec9c4")
+	environment.ambient_light_energy=.64
 	env.environment=environment
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.light_color=Color("#ffe1b2")
-	sun.light_energy=1.4
+	sun.light_energy=1.22
 	sun.shadow_enabled=true
-	sun.rotation_degrees=Vector3(-55,-34,0)
+	sun.rotation_degrees=Vector3(-44,-38,0)
+	sun.directional_shadow_max_distance=55.0
 	add_child(sun)
 	world=World.new()
 	add_child(world)
 	map_units=Node3D.new()
 	add_child(map_units)
+	fx=CombatFX.new()
+	add_child(fx)
 	camera=CameraRig.new()
 	add_child(camera)
 	camera.initialize(Vector3(12,0,7))
 	camera.set_process(false)
-	var arrow := BoxMesh.new()
-	arrow.size=Vector3(.035,.035,.32)
-	projectile=MeshInstance3D.new()
-	projectile.mesh=arrow
-	var arrow_mat := StandardMaterial3D.new()
-	arrow_mat.albedo_color=Color("#f3da9e")
-	projectile.material_override=arrow_mat
+	projectile=Node3D.new()
 	add_child(projectile)
-	projectile.visible=false
+	var shaft := BoxMesh.new()
+	shaft.size=Vector3(.027,.027,.42)
+	arrow_piece(shaft,Vector3.ZERO,Color("#ab8955"))
+	var point := CylinderMesh.new()
+	point.radial_segments=4
+	point.top_radius=0.0
+	point.bottom_radius=.033
+	point.height=.12
+	var head := arrow_piece(point,Vector3(0,0,-.25),Color("#e4e4d0"))
+	head.rotation.x=-PI/2
+	var fletch := BoxMesh.new()
+	fletch.size=Vector3(.065,.025,.12)
+	for i in 2:
+		var feather := arrow_piece(fletch,Vector3(0,0,.16),Color("#e1c492"))
+		feather.rotation.z=float(i)*PI/2
+	projectile.hide()
 	make_ui()
 	audio=CombatAudio.new()
 	add_child(audio)
@@ -92,8 +106,20 @@ func _ready() -> void:
 	client.failed.connect(on_error)
 	smoke="--smoke" in OS.get_cmdline_user_args()
 	if smoke:
-		smoke_deadline=Time.get_ticks_msec()+115000
+		smoke_deadline=Time.get_ticks_msec()+135000
 		open_workshop(true)
+
+func arrow_piece(shape: Mesh, p: Vector3, tint: Color) -> MeshInstance3D:
+	var item := MeshInstance3D.new()
+	item.mesh=shape
+	var material := StandardMaterial3D.new()
+	material.albedo_color=tint
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	item.material_override=material
+	item.position=p
+	item.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	projectile.add_child(item)
+	return item
 
 func style(bg: Color,border: Color=Color("#424a43"),radius: int=8) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -252,9 +278,12 @@ func open_workshop(next_battle: bool) -> void:
 	if not next_battle and state.is_empty():
 		menu_message.text="Сначала начните бой или откройте редактор нового боя."
 		return
-	if client.process_id<0 and not client.start():
-		return
+	if client.process_id<0:
+		fx.last_seq=-1
+		if not client.start():
+			return
 	paused=true
+	fx.set_process(false)
 	camera.set_process(false)
 	client.send("workshop_open",{"seed":next_seed,"next_battle":next_battle})
 
@@ -332,12 +361,16 @@ func start_battle(auto: bool) -> void:
 	menu_message.text=""
 	if client.pending():
 		return
-	if client.process_id<0 and not client.start():
-		return
+	if client.process_id<0:
+		fx.last_seq=-1
+		if not client.start():
+			return
 	paused=false
+	fx.set_process(true)
 	camera.set_process(true)
 	menu_layer.hide()
 	map_ready=false
+	hover=Vector2i(-1,-1)
 	last_seed=-1
 	client.send("new",{"seed":next_seed,"auto":auto})
 	next_seed+=1
@@ -353,6 +386,7 @@ func on_error(message: String) -> void:
 	if is_instance_valid(workshop_ui):
 		workshop_ui.close_editor()
 	paused=true
+	fx.set_process(false)
 	menu_title.text="Ошибка запуска"
 	menu_message.text=message
 	status.text=message
@@ -364,6 +398,7 @@ func on_error(message: String) -> void:
 
 func open_menu() -> void:
 	paused=true
+	fx.set_process(false)
 	camera.set_process(false)
 	resume_button.disabled=state.is_empty() or state.get("result")!=null or client.process_id<0
 	menu_title.text=HudText.release_title("НАЁМНИКИ",game_version)
@@ -373,6 +408,7 @@ func resume() -> void:
 	if client.process_id<0 or state.is_empty():
 		return
 	paused=false
+	fx.set_process(true)
 	camera.set_process(true)
 	menu_layer.hide()
 
@@ -398,6 +434,7 @@ func on_state(reply: Dictionary) -> void:
 	audio.play_events(state.get("events",[]))
 	if not map_ready or int(state["seed"])!=last_seed:
 		world.build(state["map"],state["size"],int(state["seed"]))
+		fx.reset()
 		for f: Node3D in fighters.values():
 			map_units.remove_child(f)
 			f.queue_free()
@@ -424,6 +461,7 @@ func on_state(reply: Dictionary) -> void:
 		var anim: Variant=state["animation"]
 		var target: Dictionary=by_id.get(int(anim.get("target",-1)),{}) if anim is Dictionary else {}
 		fighters[uid].apply(u,world,anim,target,uid==int(state["selected"]))
+	fx.accept(state.get("fx",[]),world,fighters)
 	update_projectile()
 	reach.clear()
 	for r: Dictionary in state["reachable"]:
@@ -447,6 +485,7 @@ func update_projectile() -> void:
 		var t := clampf((float(a["progress"])-.2)/.40,0,1)
 		if t>0.0 and t<1.0:
 			projectile.visible=true
+			projectile.scale=Vector3.ONE*(.72 if str(attacker["look"]["equipment"]["weapon"])=="crossbow" else 1.0)
 			projectile.position=p.lerp(q,t)+Vector3(0,sin(t*PI)*.30,0)
 			if projectile.position.distance_to(q)>.01:
 				projectile.look_at(q,Vector3.UP)
@@ -454,12 +493,17 @@ func update_projectile() -> void:
 func update_marks() -> void:
 	world.clear_marks()
 	for h: Vector2i in reach:
-		world.mark(h,Color("#698faf"))
+		world.mark(h,Color("#8cb7d0"))
 	for h: Vector2i in targets:
-		world.mark(h,Color("#b45c4a"))
+		world.mark(h,Color("#ed9075"))
 	if reach.has(hover):
+		world.show_route(reach[hover]["path"],int(reach[hover]["cost"]))
 		for raw: Array in reach[hover]["path"]:
-			world.mark(world.cell(raw),Color("#c1aa6f"))
+			world.mark(world.cell(raw),Color("#e2c17e"))
+	else:
+		world.show_route([],0)
+		if world.tiles.has(hover) and not targets.has(hover):
+			world.mark(hover,Color("#b8b9a3"))
 	if by_id.has(int(state.get("selected",-1))):
 		world.mark(world.cell(by_id[int(state["selected"])]["hex"]),Color("#d9bd76"))
 
@@ -484,6 +528,22 @@ func update_hud() -> void:
 		target_text.text=HudText.route_cost(reach[hover]["cost"])
 	else:
 		target_text.text="Наведи на бойца или гекс"
+	if world.terrain.has(hover):
+		var kind: String=world.terrain[hover]
+		var rule: Dictionary=state.get("terrain_rules",{}).get(kind,{})
+		if not rule.is_empty():
+			var terrain_text := str(rule["name"])
+			if rule["passable"]:
+				terrain_text+=" · %d ОД"%int(rule["cost"])
+				if int(rule["defense"])!=0:
+					terrain_text+=" · защита %+d"%int(rule["defense"])
+				if int(rule["attack"])!=0:
+					terrain_text+=" · атака %+d"%int(rule["attack"])
+			else:
+				terrain_text+=" · непроходимо"
+			if rule["blocks_sight"]:
+				terrain_text+="\nБлокирует линию выстрела"
+			target_text.text+="\n"+terrain_text
 	log_text.text="\n".join(PackedStringArray(state["log"]))
 	for b: Button in action_buttons:
 		b.disabled=not bool(state["ready"])
@@ -577,6 +637,16 @@ func advance_smoke() -> void:
 			get_tree().quit(1)
 			return
 		smoke_goal=[h.x,h.y]
+		if world.decor_batches.size()<4 or not world.tiles[h].material_override is ShaderMaterial:
+			push_error("Terrain texture or batched scenery missing")
+			get_tree().quit(1)
+			return
+		hover=h
+		update_marks()
+		if not is_instance_valid(world.route_label) or not world.route_label.text.ends_with(" ОД"):
+			push_error("Route preview did not create a cost label")
+			get_tree().quit(1)
+			return
 		smoke_stage=1
 		# Container sizes are finalized on the next frame. Verify the
 		# exact regression from 0.1.0 before recording the screenshot.
@@ -603,7 +673,20 @@ func advance_smoke() -> void:
 		smoke_stage=2
 		client.send("defend")
 	elif smoke_stage==2 and state["ready"]:
+		if int(fx.seen.get("step",0))<1 or int(fx.seen.get("guard",0))<1:
+			push_error("Missing real movement / stance FX events")
+			get_tree().quit(1)
+			return
+		print("GODOT_VISUAL_SMOKE_OK: terrain shader, batched scenery, route and authoritative FX")
 		smoke_stage=3
+		if "--capture" in OS.get_cmdline_user_args():
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			var path := ProjectSettings.globalize_path("res://../godot-combat-fx-smoke.png").simplify_path()
+			if img.is_empty() or img.save_png(path)!=OK:
+				push_error("Combat FX screenshot failed")
+				get_tree().quit(1)
+				return
 		client.send("end_turn")
 	elif smoke_stage==3 and int(state["round"])>=2 and state["ready"]:
 		print("GODOT_3D_SMOKE_OK: board, camera pick, move, defense, enemy phase")
