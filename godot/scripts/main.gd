@@ -291,6 +291,15 @@ func workshop_command(op: String, values: Dictionary) -> void:
 	if not client.send(op,values):
 		workshop_ui.set_waiting(false)
 
+func log_capture_preview(img: Image, tag: String) -> void:
+	# Small screenshot previews in CI logs make visual inspection possible
+	# even on systems where the artifact zip cannot be previewed inline.
+	var thumbnail := img.duplicate() as Image
+	thumbnail.resize(800,maxi(1,roundi(800.0*thumbnail.get_height()/thumbnail.get_width())),Image.INTERPOLATE_BILINEAR)
+	var encoded := Marshalls.raw_to_base64(thumbnail.save_jpg_to_buffer(.65))
+	for i in range(0,encoded.length(),4000):
+		print("GODOT_PREVIEW_%s:%s"%[tag,encoded.substr(i,4000)])
+
 func advance_workshop_smoke(data: Dictionary) -> void:
 	if workshop_smoke_stage==0:
 		var model = workshop_ui.model
@@ -344,6 +353,7 @@ func advance_workshop_smoke(data: Dictionary) -> void:
 				push_error("Workshop screenshot failed")
 				get_tree().quit(1)
 				return
+			log_capture_preview(image,"WORKSHOP")
 		workshop_ui.request("workshop_apply")
 
 func workshop_smoke_choose(field: String, value: String) -> void:
@@ -663,6 +673,7 @@ func advance_smoke() -> void:
 				push_error("3D screenshot failed")
 				get_tree().quit(1)
 				return
+			log_capture_preview(img,"BATTLE")
 		client.send("move",{"hex":smoke_goal})
 	elif smoke_stage==1 and state["ready"]:
 		var u: Dictionary=by_id[int(state["selected"])]
@@ -687,6 +698,7 @@ func advance_smoke() -> void:
 				push_error("Combat FX screenshot failed")
 				get_tree().quit(1)
 				return
+			log_capture_preview(img,"FX")
 		client.send("end_turn")
 	elif smoke_stage==3 and int(state["round"])>=2 and state["ready"]:
 		print("GODOT_3D_SMOKE_OK: board, camera pick, move, defense, enemy phase")
