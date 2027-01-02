@@ -4,6 +4,11 @@ const World = preload("res://scripts/hex_world.gd")
 const CameraRig = preload("res://scripts/orbit_camera.gd")
 const Fighter = preload("res://scripts/fighter.gd")
 const HudText = preload("res://scripts/hud_text.gd")
+const WorkshopUI = preload("res://scripts/workshop_ui.gd")
+const CombatAudio = preload("res://scripts/combat_audio.gd")
+var workshop_ui
+var audio
+var workshop_smoke_stage := 0
 var client
 var world
 var camera
@@ -79,14 +84,16 @@ func _ready() -> void:
 	add_child(projectile)
 	projectile.visible=false
 	make_ui()
+	audio=CombatAudio.new()
+	add_child(audio)
 	client=Client.new()
 	add_child(client)
 	client.received.connect(on_state)
 	client.failed.connect(on_error)
 	smoke="--smoke" in OS.get_cmdline_user_args()
 	if smoke:
-		smoke_deadline=Time.get_ticks_msec()+75000
-		start_battle(false)
+		smoke_deadline=Time.get_ticks_msec()+115000
+		open_workshop(true)
 
 func style(bg: Color,border: Color=Color("#424a43"),radius: int=8) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -222,9 +229,103 @@ func make_ui() -> void:
 	resume_button.disabled=true
 	button(items,"Новый бой",func(): start_battle(false))
 	button(items,"Демо: ИИ против ИИ",func(): start_battle(true))
+	button(items,"Редактор бойцов · новый бой",func(): open_workshop(true))
+	button(items,"Внешность текущего отряда",func(): open_workshop(false))
+	var sound_button := button(items,"Звук: вкл.",toggle_sound)
+	sound_button.name="SoundToggle"
 	button(items,"Выход",func(): get_tree().quit())
-	txt(items,"Первый 3D-этап. Правила боя — из существующего Python-ядра.",14,Color("#aab4a3"))
 	menu_message=txt(items,"",15,Color("#e99c7b"))
+	workshop_ui=WorkshopUI.new()
+	root.add_child(workshop_ui)
+	workshop_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	workshop_ui.action.connect(workshop_command)
+
+func toggle_sound() -> void:
+	audio.enabled=not audio.enabled
+	var btn := menu_layer.find_child("SoundToggle",true,false) as Button
+	if btn:
+		btn.text="Звук: вкл." if audio.enabled else "Звук: выкл."
+
+func open_workshop(next_battle: bool) -> void:
+	if client.pending():
+		return
+	if not next_battle and state.is_empty():
+		menu_message.text="Сначала начните бой или откройте редактор нового боя."
+		return
+	if client.process_id<0 and not client.start():
+		return
+	paused=true
+	camera.set_process(false)
+	client.send("workshop_open",{"seed":next_seed,"next_battle":next_battle})
+
+func workshop_command(op: String, values: Dictionary) -> void:
+	if not client.send(op,values):
+		workshop_ui.set_waiting(false)
+
+func advance_workshop_smoke(data: Dictionary) -> void:
+	if workshop_smoke_stage==0:
+		var model = workshop_ui.model
+		if model.skeleton.get_bone_count()!=15 or model.skinned_meshes.size()!=4:
+			push_error("Character skeleton or four skinned limbs missing")
+			get_tree().quit(1)
+			return
+		var arrays: Array=model.skinned_meshes[0].mesh.surface_get_arrays(0)
+		if arrays[Mesh.ARRAY_BONES].is_empty() or arrays[Mesh.ARRAY_WEIGHTS].is_empty():
+			push_error("Skin weights missing")
+			get_tree().quit(1)
+			return
+		workshop_smoke_stage=1
+		workshop_ui.change_mode("walk")
+		var elbow := int(model.bones["forearm_R"])
+		var before: Quaternion=model.skeleton.get_bone_pose_rotation(elbow)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if model.skeleton.get_bone_pose_rotation(elbow).is_equal_approx(before):
+			# Headless may have near-zero frame delta: exercise pose explicitly.
+			model._process(.1)
+		if model.skeleton.get_bone_pose_rotation(elbow).is_equal_approx(before):
+			push_error("Skeletal animation pose did not change")
+			get_tree().quit(1)
+			return
+		workshop_ui.change_mode("idle")
+		workshop_smoke_choose("armor","plate")
+	elif workshop_smoke_stage==1:
+		if data["unit"]["look"]["equipment"]["armor"]!="plate":
+			push_error("Armor did not apply in preview")
+			get_tree().quit(1)
+			return
+		workshop_smoke_stage=2
+		workshop_smoke_choose("weapon","sword")
+	elif workshop_smoke_stage==2:
+		workshop_smoke_stage=3
+		workshop_smoke_choose("skin","deep")
+	elif workshop_smoke_stage==3:
+		if data["unit"]["look"]["appearance"]["skin"]!="deep":
+			push_error("Skin edit not reflected in preview")
+			get_tree().quit(1)
+			return
+		workshop_smoke_stage=4
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if "--capture" in OS.get_cmdline_user_args():
+			await RenderingServer.frame_post_draw
+			var image := get_viewport().get_texture().get_image()
+			var path := ProjectSettings.globalize_path("res://../godot-workshop-smoke.png").simplify_path()
+			if image.is_empty() or image.save_png(path)!=OK:
+				push_error("Workshop screenshot failed")
+				get_tree().quit(1)
+				return
+		workshop_ui.request("workshop_apply")
+
+func workshop_smoke_choose(field: String, value: String) -> void:
+	var option: OptionButton=workshop_ui.controls[field]["control"]
+	for i in option.item_count:
+		if option.get_item_metadata(i)==value:
+			option.select(i)
+			option.item_selected.emit(i)
+			return
+	push_error("Workshop option missing: "+field+"/"+value)
+	get_tree().quit(1)
 
 func start_battle(auto: bool) -> void:
 	error_text=""
@@ -249,6 +350,8 @@ func command(op: String, data: Dictionary={}) -> void:
 
 func on_error(message: String) -> void:
 	error_text=message
+	if is_instance_valid(workshop_ui):
+		workshop_ui.close_editor()
 	paused=true
 	menu_title.text="Ошибка запуска"
 	menu_message.text=message
@@ -278,7 +381,21 @@ func on_state(reply: Dictionary) -> void:
 		push_error("Core rejected smoke command at stage %s: %s"%[smoke_stage,reply.get("id")])
 		get_tree().quit(1)
 		return
+	if reply.has("workshop"):
+		if reply["workshop"] is Dictionary:
+			workshop_ui.show_data(reply["workshop"],str(reply.get("message","")))
+			if smoke:
+				advance_workshop_smoke(reply["workshop"])
+			return
+		workshop_ui.close_editor()
+		if smoke and workshop_smoke_stage==4:
+			workshop_smoke_stage=5
+			start_battle(false)
+			return
+		if reply.get("state")==null:
+			return
 	state=reply["state"]
+	audio.play_events(state.get("events",[]))
 	if not map_ready or int(state["seed"])!=last_seed:
 		world.build(state["map"],state["size"],int(state["seed"]))
 		for f: Node3D in fighters.values():
@@ -293,6 +410,11 @@ func on_state(reply: Dictionary) -> void:
 		by_id[int(u["uid"])]=u
 	for u: Dictionary in state["units"]:
 		var uid := int(u["uid"])
+		if fighters.has(uid) and fighters[uid].info["look"]!=u["look"]:
+			var old: Node3D=fighters[uid]
+			map_units.remove_child(old)
+			old.queue_free()
+			fighters.erase(uid)
 		if not fighters.has(uid):
 			var new_fighter := Fighter.new()
 			map_units.add_child(new_fighter)
@@ -389,7 +511,9 @@ func pick_unit_or_tile(point: Vector2) -> Vector2i:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
-		if paused and not state.is_empty() and client.process_id>=0:
+		if workshop_ui.visible:
+			workshop_ui.request("workshop_cancel")
+		elif paused and not state.is_empty() and client.process_id>=0:
 			resume()
 		else:
 			open_menu()
@@ -435,6 +559,12 @@ func _process(delta: float) -> void:
 func advance_smoke() -> void:
 	# Real Godot -> Python -> model/UI round trip, not an isolated script.
 	if smoke_stage==0 and state["ready"]:
+		var edited: Dictionary=by_id[0]
+		if edited["look"]["equipment"]["armor"]!="plate" or edited["look"]["equipment"]["weapon"]!="sword" or edited["look"]["appearance"]["skin"]!="deep":
+			push_error("Workshop changes did not transfer to battle")
+			get_tree().quit(1)
+			return
+		print("GODOT_WORKSHOP_OK: weighted skeleton, animation, option selection, apply to battle")
 		if fighters.size()!=10 or world.tiles.size()!=165 or reach.is_empty():
 			push_error("3D setup missing tiles, units or reachable cells")
 			get_tree().quit(1)

@@ -8,13 +8,15 @@ from __future__ import annotations
 import json
 import math
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import combat
 import config as C
 import morale
 from game import Battle, AttackAnim, MoveAnim
-from appearance import SKIN, HAIR_COLOR
+from appearance import SKIN, HAIR_COLOR, FIELDS, Equipment, label, options
+from units import Unit, TYPES
+from workshop import Workshop
 
 PROTOCOL = 1
 DT = 0.075
@@ -33,13 +35,15 @@ def wire_int(value):
 class Session:
     def __init__(self):
         self.battle: Battle | None = None
+        self.custom_looks = {}
+        self.workshop: Workshop | None = None
+        self.events = []
 
-    def snapshot(self) -> dict:
-        b = self.battle
-        assert b is not None
-        units = []
-        for u in b.units:
-            units.append({
+    def on_event(self, name, **_kw):
+        self.events.append(name)
+
+    def unit_data(self, u):
+        return {
                 "uid": u.uid, "role": u.type.key, "class_name": u.type.name,
                 "name": u.name, "side": u.side, "hex": list(u.pos),
                 "hp": u.hp, "max_hp": u.max_hp, "alive": u.alive, "active": u.active,
@@ -49,13 +53,85 @@ class Session:
                 "armor": u.body_armor, "armor_max": u.loadout.body,
                 "helmet": u.head_armor, "helmet_max": u.loadout.head,
                 "move": u.loadout.move, "hit": u.loadout.hit, "defense": u.loadout.defense,
-                "damage": list(u.loadout.damage), "reach": combat.attack_range(u, b),
+                "damage": list(u.loadout.damage), "reach": combat.attack_range(u, self.battle) if self.battle and u in self.battle.units else u.loadout.reach,
                 "pierce": u.loadout.pierce, "weight": u.loadout.weight,
                 "look": asdict(u.look), "skin_rgb": list(SKIN[u.look.appearance.skin][1]),
                 "hair_rgb": list(HAIR_COLOR[u.look.appearance.hair_color][1]),
                 "flash": u.flash, "death_t": u.death_t, "reaction_t": u.reaction_t,
                 "facing": u.facing,
-            })
+        }
+
+    def workshop_data(self):
+        w = self.workshop
+        slot = w.slot
+        current = w.current.get(slot.key)
+        preview = Unit(slot.uid, TYPES[slot.role], slot.side, (0, 0), slot.name, look=w.look)
+        if current is not None:
+            preview.hp = current.hp
+            preview.body_armor = current.body_armor
+            preview.head_armor = current.head_armor
+        return {
+            "locked": w.locked, "selected": w.selected,
+            "slots": [asdict(s) for s in w.slots],
+            "unit": self.unit_data(preview),
+            "fields": [
+                {"key": k, "name": name, "value": w.look.value(k),
+                 "editable": not (w.locked and k in Equipment.__dataclass_fields__),
+                 "choices": [{"key": v, "label": label(k, v)} for v in options(k, slot.role)]}
+                for k, name, _ in FIELDS
+            ],
+            "edited": len(w.edited),
+        }
+
+    def workshop_command(self, op, request):
+        if op == "workshop_open":
+            if self.workshop is None:
+                seed = wire_int(request.get("seed", 42))
+                if seed is None or not 0 <= seed < 2**31:
+                    raise ValueError("Некорректный seed")
+                b = self.battle if not request.get("next_battle", False) else None
+                self.workshop = Workshop(b.seed if b else seed, self.custom_looks, b.units if b else None)
+        w = self.workshop
+        if w is None:
+            raise ValueError("Сначала откройте редактор")
+        message = ""
+        if op == "workshop_select":
+            index = wire_int(request.get("index"))
+            if index is not None and 0 <= index < len(w.slots):
+                w.selected = index
+            else:
+                message = "Боец не найден"
+        elif op == "workshop_set":
+            field, value = request.get("field"), request.get("value")
+            if field not in [k for k, _, _ in FIELDS] or value not in options(field, w.slot.role):
+                message = "Недопустимый вариант"
+            elif w.locked and field in Equipment.__dataclass_fields__:
+                message = "Экипировка заблокирована до нового боя"
+            else:
+                w.set_look(w.look.with_value(field, value, w.slot.role))
+        elif op == "workshop_randomize":
+            w.randomize()
+        elif op == "workshop_reset":
+            w.reset()
+        elif op in ("workshop_apply", "workshop_cancel"):
+            if op == "workshop_apply":
+                for key, look in w.edited.items():
+                    if w.locked:
+                        w.current[key].set_cosmetic(look)
+                        if key in self.custom_looks:
+                            look = replace(look, equipment=self.custom_looks[key].equipment)
+                    self.custom_looks[key] = look
+            self.workshop = None
+            return {"ok": True, "workshop": None, "state": self.snapshot() if self.battle else None}
+        elif op != "workshop_open":
+            raise ValueError("Неизвестная команда редактора")
+        return {"ok": not message, "message": message, "workshop": self.workshop_data()}
+
+
+    def snapshot(self) -> dict:
+        b = self.battle
+        assert b is not None
+        units = [self.unit_data(u) for u in b.units]
         animation = None
         if isinstance(b.anim, MoveAnim):
             a = b.anim
@@ -93,18 +169,24 @@ class Session:
             "map":[{"hex":list(h),"terrain":kind} for h,kind in sorted(b.map.terrain.items())],
             "size":[C.MAP_COLS,C.MAP_ROWS], "units":units, "reachable":reach, "targets":targets,
             "animation":animation, "stats":b.stats.copy(),
-            "log":[t for t,_ in b.log[-7:]],
+            "log":[t for t,_ in b.log[-7:]], "events": self.events.copy(),
         }
 
     def command(self, request: dict) -> dict:
         if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
             raise ValueError("Неподдерживаемая версия протокола")
         op = request.get("op")
+        self.events = []
+        if isinstance(op, str) and op.startswith("workshop_"):
+            return self.workshop_command(op, request)
+        if self.workshop is not None:
+            return {"ok": False, "message": "Сначала закройте редактор", "workshop": self.workshop_data()}
         if op == "new":
             seed = wire_int(request.get("seed", 42))
             if seed is None or not 0 <= seed < 2**31:
                 raise ValueError("Некорректный seed")
-            self.battle = Battle(seed=seed, auto_player=bool(request.get("auto",False)))
+            self.battle = Battle(seed=seed, auto_player=bool(request.get("auto",False)), looks=self.custom_looks)
+            self.battle.on_event = self.on_event
             return {"ok":True,"state":self.snapshot()}
         if self.battle is None:
             raise ValueError("Сначала создайте бой")
