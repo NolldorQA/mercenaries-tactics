@@ -79,20 +79,21 @@ def shift(battle, unit, delta: int, reason: str = ""):
     if new < old:
         if new == -3:
             unit.defending = False
-            battle.emit("panic")
+            battle.emit("panic", actor=unit.uid, hex=list(unit.pos), morale=new)
             battle.pop_text(unit.pos, "БЕЖИТ!", C.C_HP_BAD, 22)
             battle.add_log(f"{unit.name} в панике бежит с поля боя{suffix}!", C.C_HP_BAD)
             if battle.selected is unit:
                 battle.select_next_ready()
         elif new == -2:
-            battle.emit("panic")
+            battle.emit("panic", actor=unit.uid, hex=list(unit.pos), morale=new)
             battle.pop_text(unit.pos, "сломлен!", (230, 130, 70), 19)
             battle.add_log(f"{unit.name} сломлен{suffix}.", (230, 130, 70))
         else:
+            battle.emit("waver", actor=unit.uid, hex=list(unit.pos), morale=new)
             battle.pop_text(unit.pos, "дрогнул!", C.C_HP_MID, 18)
             battle.add_log(f"{unit.name} встревожен{suffix}.", C.C_MUTED)
     else:
-        battle.emit("rally")
+        battle.emit("rally", actor=unit.uid, hex=list(unit.pos), morale=new)
         if new == 1:
             battle.pop_text(unit.pos, "воодушевлён!", C.C_GOLD, 19)
             battle.add_log(f"{unit.name} воодушевлён{suffix}!", C.C_GOLD)
