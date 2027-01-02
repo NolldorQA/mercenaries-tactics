@@ -3,7 +3,7 @@ extends Node3D
 const R := 0.94
 const W := sqrt(3.0) * R
 const HEIGHT := {"plain":0.0, "forest":0.10, "hill":0.48, "swamp":-0.08, "rock":0.32}
-const COLORS := {"plain":Color("#80905b"), "forest":Color("#526745"), "hill":Color("#ad956c"), "swamp":Color("#527d74"), "rock":Color("#827d72")}
+const COLORS := {"plain":Color("#6f8052"), "forest":Color("#4a6041"), "hill":Color("#967f59"), "swamp":Color("#496f68"), "rock":Color("#767268")}
 const BIOME := {"plain":0,"forest":1,"hill":2,"swamp":3,"rock":4}
 const TerrainShader = preload("res://shaders/terrain.gdshader")
 const MarkShader = preload("res://shaders/tactical_mark.gdshader")

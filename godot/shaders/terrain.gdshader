@@ -29,10 +29,10 @@ void fragment() {
 	float macro = noise2(p*.48);
 	float flecks = noise2(p*13.0);
 	float soil = noise2(p*3.4);
-	vec3 tint = base_color.rgb * (.82 + macro*.26 + flecks*.11);
+	vec3 tint = base_color.rgb * (.85 + macro*.20 + flecks*.065);
 	if (biome == 0 || biome == 1) {
 		float bare = smoothstep(.57,.80,soil);
-		tint = mix(tint, tint*vec3(1.23,.96,.70), bare*.52);
+		tint = mix(tint, tint*vec3(1.23,.96,.70), bare*.35);
 	} else if (biome == 2 || biome == 4) {
 		float veins = smoothstep(.45,.66,noise2(p*vec2(4.0,1.8)));
 		tint *= .91+veins*.20;

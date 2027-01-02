@@ -200,8 +200,14 @@ func build(data: Dictionary, is_preview: bool=false) -> void:
 	body=attach("spine")
 	for suffix: String in ["R","L"]:
 		weighted_limb("thigh_"+suffix,"shin_"+suffix,.62,.113,fabric)
+		var thigh := attach("thigh_"+suffix)
 		var shin := attach("shin_"+suffix)
 		var foot := attach("foot_"+suffix)
+		# Fitted trouser panels and joint caps form a readable silhouette
+		# at tactical distance, over the weighted underlying limb.
+		var pants := cylinder(thigh,.108,.086,.30,Vector3(0,-.147,0),fabric.lightened(.24),false,7)
+		textured(pants,"cloth")
+		round_mesh(shin,.089,.15,Vector3(0,.005,0),fabric.lightened(.16),false,7)
 		cylinder(shin,.104,.083,.23,Vector3(0,-.19,0),leather)
 		box(foot,Vector3(.19,.15,.29),Vector3(0,-.025,.045),leather.darkened(.18))
 		if gear["armor"] in ["mail","plate"]:
@@ -327,17 +333,27 @@ func build(data: Dictionary, is_preview: bool=false) -> void:
 	for suffix: String in ["R","L"]:
 		weighted_limb("upper_arm_"+suffix,"forearm_"+suffix,.46,.087,skin)
 		var shoulder := attach("upper_arm_"+suffix)
+		var forearm := attach("forearm_"+suffix)
 		var hand := attach("hand_"+suffix)
+		# Thin fitted sleeve/forearm and elbow seam; underlying deformation
+		# remains weighted while the layered costume stays visually whole.
+		cylinder(shoulder,.086,.074,.23,Vector3(0,-.115,0),skin,false,7)
+		round_mesh(forearm,.075,.123,Vector3(0,.006,0),skin,false,7)
+		cylinder(forearm,.075,.061,.215,Vector3(0,-.105,0),skin,false,7)
+		var cuff := cylinder(forearm,.077,.073,.064,Vector3(0,-.177,0),leather.darkened(.15),false,7)
+		textured(cuff,"leather")
 		var sleeve := cylinder(shoulder,.106,.089,.15,Vector3(0,-.056,0),faction)
 		sleeve.scale.z=.90
 		round_mesh(hand,.078,.14,Vector3(0,-.021,0),leather)
 		if gear["armor"] in ["mail","plate"]:
 			round_mesh(shoulder,.129,.19,Vector3(0,-.018,0),steel,true)
+			var bracer := cylinder(forearm,.089,.079,.15,Vector3(0,-.128,0),dark_steel,true,7)
+			textured(bracer,"plate")
 			cylinder(hand,.088,.076,.10,Vector3(0,.055,0),dark_steel,true)
 		if suffix=="R":
 			weapon(hand,str(gear["weapon"]),steel,leather)
 		else:
-			shield(attach("forearm_L"),str(gear["shield"]),faction,steel)
+			shield(forearm,str(gear["shield"]),faction,steel)
 	for i in 2:
 		var mark := box(body,Vector3(.022,.13,.012),Vector3(-.104+i*.10,.25,.182),Color("#433831"))
 		mark.rotation.z=.46

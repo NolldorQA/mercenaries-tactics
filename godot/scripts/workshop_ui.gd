@@ -126,17 +126,17 @@ func _ready() -> void:
 	environment.environment.background_color=Color("#303b35")
 	environment.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	environment.environment.ambient_light_color=Color("#d6e3e1")
-	environment.environment.ambient_light_energy=.85
+	environment.environment.ambient_light_energy=.62
 	stage.add_child(environment)
 	var sun := DirectionalLight3D.new()
 	sun.light_color=Color("#ffe0b0")
-	sun.light_energy=1.5
+	sun.light_energy=1.05
 	sun.rotation_degrees=Vector3(-38,-28,0)
 	sun.shadow_enabled=true
 	stage.add_child(sun)
 	var rim := DirectionalLight3D.new()
 	rim.light_color=Color("#b4d1df")
-	rim.light_energy=.65
+	rim.light_energy=.42
 	rim.rotation_degrees=Vector3(-22,135,0)
 	stage.add_child(rim)
 	var pedestal := MeshInstance3D.new()
@@ -147,7 +147,7 @@ func _ready() -> void:
 	cylinder.radial_segments=12
 	pedestal.mesh=cylinder
 	var material := StandardMaterial3D.new()
-	material.albedo_color=Color("#746f55")
+	material.albedo_color=Color("#625d4d")
 	material.roughness=.95
 	pedestal.material_override=material
 	pedestal.position.y=-.07
@@ -155,9 +155,9 @@ func _ready() -> void:
 	var cam := Camera3D.new()
 	stage.add_child(cam)
 	cam.position=Vector3(0,1.6,4.8)
-	cam.look_at(Vector3(0,.93,0))
+	cam.look_at(Vector3(0,1.03,0))
 	cam.projection=Camera3D.PROJECTION_ORTHOGONAL
-	cam.size=2.75
+	cam.size=2.65
 	cam.current=true
 	var rotate := HBoxContainer.new()
 	middle.add_child(rotate)

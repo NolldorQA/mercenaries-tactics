@@ -59,12 +59,12 @@ func _ready() -> void:
 	environment.background_color=Color("#1b2825")
 	environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color=Color("#bec9c4")
-	environment.ambient_light_energy=.64
+	environment.ambient_light_energy=.56
 	env.environment=environment
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.light_color=Color("#ffe1b2")
-	sun.light_energy=1.22
+	sun.light_energy=1.0
 	sun.shadow_enabled=true
 	sun.rotation_degrees=Vector3(-44,-38,0)
 	sun.directional_shadow_max_distance=55.0
@@ -231,7 +231,7 @@ func make_ui() -> void:
 	bottom.offset_top=-57
 	bottom.offset_bottom=-12
 	bottom.add_theme_stylebox_override("panel",style(Color("#202824ee")))
-	guide=txt(bottom,"ЛКМ — выбор / движение / атака    •    WASD — камера    •    Колесо — масштаб    •    Shift+СКМ / Q E — поворот",15)
+	guide=txt(bottom,"ЛКМ — выбор / движение / атака    •    WASD — камера    •    Колесо — масштаб    •    Shift+СКМ / Q E — поворот     Home — всё поле",15)
 	# Modal main menu. Mouse input on this overlay never reaches the battlefield.
 	menu_layer=ColorRect.new()
 	menu_layer.color=Color(0.045,0.065,0.06,.88)
@@ -449,7 +449,8 @@ func on_state(reply: Dictionary) -> void:
 			map_units.remove_child(f)
 			f.queue_free()
 		fighters.clear()
-		camera.initialize(world.board_center()+Vector3(2.2,0,0))
+		camera.initialize(world.board_center())
+		fit_board()
 		last_seed=int(state["seed"])
 		map_ready=true
 	by_id.clear()
@@ -483,6 +484,46 @@ func on_state(reply: Dictionary) -> void:
 	update_hud()
 	if smoke:
 		advance_smoke()
+
+func playable_screen() -> Rect2:
+	var view := get_viewport().get_visible_rect()
+	var right := minf(view.size.x-324.0,sidebar_panel.get_global_rect().position.x)
+	return Rect2(Vector2(18,100),Vector2(maxf(200,right-28.0),maxf(200,view.size.y-170.0)))
+
+func projected_board() -> Rect2:
+	var first := true
+	var bounds := Rect2()
+	for h: Vector2i in world.tiles:
+		var p: Vector3=world.position_for(h)
+		for x: float in [-.94,.94]:
+			for z: float in [-.94,.94]:
+				for height: float in [0.0,2.30]:
+					var screen: Vector2=camera.unproject_position(p+Vector3(x,height,z))
+					if first:
+						bounds=Rect2(screen,Vector2.ZERO)
+						first=false
+					else:
+						bounds=bounds.expand(screen)
+	return bounds
+
+func fit_board() -> void:
+	# Camera zoom is a vertical world size. Shift the camera pivot so the
+	# battlefield fits the *uncovered* canvas rather than the full window.
+	camera.pivot=world.board_center()
+	camera.zoom_size=23.0
+	camera.update_pose()
+	var area := playable_screen()
+	var b := projected_board()
+	var ratio := maxf(b.size.x/area.size.x,b.size.y/area.size.y)
+	camera.zoom_size=clampf(camera.zoom_size*ratio*1.018,10.0,37.0)
+	camera.update_pose()
+	b=projected_board()
+	var delta := b.get_center()-area.get_center()
+	var step := float(camera.zoom_size)/get_viewport().get_visible_rect().size.y
+	var right := Vector3(cos(camera.yaw),0,-sin(camera.yaw))
+	var back := Vector3(sin(camera.yaw),0,cos(camera.yaw))
+	camera.pivot+=right*delta.x*step+back*delta.y*step/maxf(.1,sin(camera.tilt))
+	camera.update_pose()
 
 func update_projectile() -> void:
 	var a: Variant=state.get("animation")
@@ -559,7 +600,7 @@ func update_hud() -> void:
 		b.disabled=not bool(state["ready"])
 	action_buttons[-1].disabled=state["result"]!=null
 	result_text.text=HudText.result_line(state)
-	guide.text="ЛКМ — выбор / путь / атака     WASD — камера     Колесо — масштаб     СКМ — сдвиг     Shift+СКМ / Q E — поворот"
+	guide.text="ЛКМ — выбор / путь / атака     WASD — камера     Колесо — масштаб     СКМ — сдвиг     Shift+СКМ / Q E — поворот     Home — всё поле"
 
 func pick_unit_or_tile(point: Vector2) -> Vector2i:
 	# A soldier's visible body can be clicked as well as the floor under it.
@@ -613,6 +654,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F: command("defend")
 			KEY_TAB: command("next")
 			KEY_T: command("auto")
+			KEY_HOME: fit_board()
 
 func _process(delta: float) -> void:
 	if smoke and Time.get_ticks_msec()>smoke_deadline:
@@ -653,6 +695,7 @@ func advance_smoke() -> void:
 			return
 		hover=h
 		update_marks()
+		update_hud()
 		if not is_instance_valid(world.route_label) or not world.route_label.text.ends_with(" ОД"):
 			push_error("Route preview did not create a cost label")
 			get_tree().quit(1)
@@ -663,6 +706,12 @@ func advance_smoke() -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		if not verify_hud_layout():
+			get_tree().quit(1)
+			return
+		var board_rect := projected_board()
+		var safe_rect := playable_screen().grow(2.0)
+		if not safe_rect.encloses(board_rect):
+			push_error("Board framing overlaps HUD: board=%s allowed=%s"%[board_rect,safe_rect])
 			get_tree().quit(1)
 			return
 		if "--capture" in OS.get_cmdline_user_args():

@@ -51,19 +51,19 @@ func accept(events: Array, world, fighters: Dictionary) -> void:
 					text_value+=" · разбит"
 				var hit_p := p+Vector3(0,1.33 if event.get("location")=="head" else .92,0)
 				burst(hit_p,Color("#f7d58c") if armor>0 else Color("#d9a07e"),12 if kind=="crit" else 8,true,seq)
-				text_pop(p+Vector3(0,2.0,0),text_value,Color("#f5d594") if kind=="crit" else Color("#ffb6a1"),1.14)
+				text_pop(p+Vector3(0,2.54,0),text_value,Color("#f5d594") if kind=="crit" else Color("#ffb6a1"),1.14)
 			"miss":
-				text_pop(p+Vector3(0,1.94,0),"Промах",Color("#d5d8cb"),.90)
+				text_pop(p+Vector3(0,2.54,0),"Промах",Color("#d5d8cb"),.90)
 			"guard":
 				burst(p+Vector3(0,.10,0),Color("#b3d7e0"),8,false,seq)
-				text_pop(p+Vector3(0,2.0,0),"Стойка",Color("#b4dcea"),.95)
+				text_pop(p+Vector3(0,2.54,0),"Стойка",Color("#b4dcea"),.95)
 			"step":
 				burst(p+Vector3(0,.08,0),Color("#b8ab80"),6,false,seq)
 			"panic","waver":
 				var text_value := "БЕЖИТ!" if int(event.get("morale",0))==-3 else ("Сломлен" if int(event.get("morale",0))==-2 else "Дрогнул")
-				text_pop(p+Vector3(0,2.28,0),text_value,Color("#ffa681"),1.12)
+				text_pop(p+Vector3(0,2.59,0),text_value,Color("#ffa681"),1.12)
 			"rally":
-				text_pop(p+Vector3(0,2.23,0),"Боевой дух ↑",Color("#b7d5a0"),1.0)
+				text_pop(p+Vector3(0,2.59,0),"Боевой дух ↑",Color("#b7d5a0"),1.0)
 			"death":
 				burst(p+Vector3(0,.24,0),Color("#a39578"),6,false,seq)
 			_:
@@ -78,8 +78,8 @@ func track(entry: Dictionary) -> void:
 func text_pop(p: Vector3,value: String,tint: Color,life: float) -> void:
 	var label := Label3D.new()
 	label.text=value
-	label.font_size=35
-	label.pixel_size=.012
+	label.font_size=32
+	label.pixel_size=.011
 	label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
 	label.outline_size=8
 	label.modulate=tint
